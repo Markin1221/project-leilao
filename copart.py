@@ -2,6 +2,7 @@
 
   python copart.py atualizar        -> puxa as motos dos proximos leiloes do patio e manda alertas
   python copart.py ao-vivo          -> acompanha o leilao de hoje e grava o valor final de cada moto
+  python copart.py resultados       -> pega o valor de venda dos lotes de leiloes que ja passaram
   python copart.py lote 1157763     -> mostra o detalhe de um lote (aceita o link tambem)
   python copart.py login            -> abre o navegador do robo pra voce logar na Copart
 
@@ -130,7 +131,11 @@ def salvar_lote(con, l, data_leilao, aid, det=None):
             categoria, dano, condicao, local_fisico, valor_ref, lance_atual, vendedor, obs, foto, atualizado_em,
             tipo_veiculo, lote_no_leilao, chassi, tipo_documento, motor, bruto_lista)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(ln) DO UPDATE SET auction_id=excluded.auction_id, data_leilao=excluded.data_leilao,
+        ON CONFLICT(ln) DO UPDATE SET
+            valor_final=CASE WHEN excluded.data_leilao > data_leilao THEN NULL ELSE valor_final END,
+            vendido=CASE WHEN excluded.data_leilao > data_leilao THEN NULL ELSE vendido END,
+            status_final=CASE WHEN excluded.data_leilao > data_leilao THEN NULL ELSE status_final END,
+            auction_id=excluded.auction_id, data_leilao=excluded.data_leilao,
             lance_atual=excluded.lance_atual, condicao=excluded.condicao, dano=excluded.dano,
             local_fisico=excluded.local_fisico, valor_ref=excluded.valor_ref,
             versao=COALESCE(excluded.versao, versao), km=COALESCE(excluded.km, km),
@@ -235,6 +240,7 @@ def atualizar():
     iniciar()
     corrigir_interrogacoes()
     with navegador() as page:
+        buscar_resultados(page)
         leiloes = [x for x in leiloes_do_patio(page, cfg["patio"]) if x["data"] >= date.today().isoformat()]
         log(f"{len(leiloes)} leilão(ões) do pátio {cfg['patio']}")
         for lei in leiloes:
@@ -270,6 +276,14 @@ def atualizar():
 
 def finalizar(con, page, ln, motivo):
     det = detalhe(page, ln)
+    if det.get("ad") and det["ad"] / 1000 > time.time() + 3600 and not det.get("lotSoldFlag"):
+        # nao vendeu e ja foi remarcado para outro leilao: atualiza a data e deixa em aberto
+        nova = datetime.fromtimestamp(det["ad"] / 1000).date().isoformat()
+        salvar_detalhe(con, ln, det)
+        con.execute("UPDATE lotes_leilao SET data_leilao=?, lance_atual=? WHERE ln=?",
+                    (nova, det.get("currBid") or 0, ln))
+        log(f"  lote {ln}: não vendido, remarcado para {nova}")
+        return
     valor = det.get("awardedHighBid") or det.get("currBid") or det.get("hb") or None
     if not valor:
         row = con.execute("SELECT lance_atual FROM lotes_leilao WHERE ln=?", (ln,)).fetchone()
@@ -282,10 +296,49 @@ def finalizar(con, page, ln, motivo):
         # o valor guardado e o ultimo lance visto
         vendido = False
     status = {True: "Vendido", False: "Não vendido"}.get(vendido, "?")
+    if vendido and str(det.get("lss") or "").upper() == "ON_APPROVAL":
+        status = "Vendido, aguardando aprovação"
     con.execute("UPDATE lotes_leilao SET valor_final=?, vendido=?, status_final=?, bruto_final=? WHERE ln=?",
                 (valor, None if vendido is None else int(bool(vendido)), f"{status} ({motivo})",
                  json.dumps(det, ensure_ascii=False), ln))
     log(f"  lote {ln}: {status} R$ {valor} ({motivo})")
+
+
+def buscar_resultados(page=None):
+    """Pega o valor de venda (currBid/lotSoldFlag) de lotes de leiloes que ja passaram
+    e nao foram acompanhados ao vivo."""
+    hoje = date.today().isoformat()
+    agora = datetime.now()
+    with conectar() as con:
+        # leiloes de dias anteriores, ou de hoje depois das 15h
+        lotes = [r[0] for r in con.execute(
+            """SELECT ln FROM lotes_leilao WHERE valor_final IS NULL
+               AND (data_leilao < ? OR (data_leilao = ? AND ?))""",
+            (hoje, hoje, agora.hour >= 15))]
+    if not lotes:
+        log("Nenhum lote passado sem resultado.")
+        return
+    log(f"Buscando resultado de {len(lotes)} lote(s) já leiloados…")
+
+    def rodar(pg):
+        vendidos = 0
+        for i, ln in enumerate(lotes, 1):
+            try:
+                with conectar() as con:
+                    finalizar(con, pg, ln, "consulta depois do leilão")
+                    vendidos += con.execute("SELECT vendido FROM lotes_leilao WHERE ln=?", (ln,)).fetchone()[0] or 0
+            except Exception as e:
+                log(f"  lote {ln}: erro {e}")
+            time.sleep(1.2)
+            if i % 50 == 0:
+                log(f"  {i}/{len(lotes)}…")
+        log(f"Resultados: {vendidos} vendidos de {len(lotes)}.")
+
+    if page is not None:
+        rodar(page)
+    else:
+        with navegador() as pg:
+            rodar(pg)
 
 
 def corrigir_interrogacoes():
@@ -387,13 +440,16 @@ def trava(nome):
 
 def principal():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "atualizar"
-    if cmd in ("atualizar", "ao-vivo"):
+    if cmd in ("atualizar", "ao-vivo", "resultados"):
         trava(cmd)
         nao_dormir(True)
     if cmd == "atualizar":
         atualizar()
     elif cmd == "ao-vivo":
         ao_vivo(sys.argv[2] if len(sys.argv) > 2 else None)
+    elif cmd == "resultados":
+        iniciar()
+        buscar_resultados()
     elif cmd == "lote":
         mostrar_lote(sys.argv[2])
     elif cmd == "login":
