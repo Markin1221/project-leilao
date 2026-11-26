@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icone %}
+{% block titulo %}Registrar compra{% endblock %}
+{% block conteudo %}
+<div class="cabeca">
+  <h1>Registrar compra</h1>
+  <p class="sub">Coloque o valor do lance e o total que a Copart cobrou. A diferença entra como gasto de comissão e taxas.</p>
+</div>
+
+<form method="get" class="colar" style="margin-bottom:20px">
+  {{ icone('doc') }}
+  <input name="ln" value="{{ pre.lote or '' }}" placeholder="Código ou link do lote para preencher sozinho" aria-label="Código do lote">
+  <button>Preencher</button>
+</form>
+
+<form method="post" class="form-compra">
+  <div class="destaque-valores">
+    <label>Valor do lance
+      <input name="lance" inputmode="decimal" required value="{{ ('%.2f'|format(pre.lance)).replace('.', ',') if pre.lance else '' }}" placeholder="Ex.: 9.800" id="lance">
+    </label>
+    <label>Total a pagar à Copart
+      <input name="total" inputmode="decimal" placeholder="Ex.: 11.350" id="total">
+    </label>
+    <p class="diferenca" id="dif" aria-live="polite">Comissão e taxas: preencha os dois valores</p>
+  </div>
+
+  <div class="grade">
+    <label class="largo">Veículo<input name="descricao" required value="{{ pre.descricao or '' }}" placeholder="Ex.: 2025 SBM Iron 250"></label>
+    <label>Ano<input name="ano" value="{{ pre.ano or '' }}"></label>
+    <label>Código do lote<input name="lote" value="{{ pre.lote or '' }}"></label>
+    <label>Categoria
+      <select name="categoria">{% for k, v in categorias.items() %}<option value="{{ k }}" {{ 'selected' if pre.categoria == k }}>{{ v }}</option>{% endfor %}</select>
+    </label>
+    <label>Data da compra<input type="date" name="data_compra" value="{{ hoje }}"></label>
+    <label>FIPE<input name="fipe" inputmode="decimal" value="{{ ('%.0f'|format(pre.fipe)) if pre.fipe else '' }}"></label>
+    <label>Quero vender por<input name="revenda" inputmode="decimal" value="{{ pre.revenda or '' }}"></label>
+    <label>Placa<input name="placa" placeholder="Opcional"></label>
+    <label class="largo">Observações<input name="obs" placeholder="Opcional"></label>
+  </div>
+  <button class="grande-btn">{{ icone('ok') }}Salvar compra</button>
+</form>
+
+<script>
+const num = v => { v = (v || '').replace(/[R$\s]/g, ''); if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.'); return parseFloat(v) || 0; };
+const brl = v => 'R$ ' + v.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+function atualiza() {
+  const l = num(document.getElementById('lance').value), t = num(document.getElementById('total').value);
+  const el = document.getElementById('dif');
+  if (!l || !t) { el.textContent = 'Comissão e taxas: preencha os dois valores'; el.className = 'diferenca'; return; }
+  const d = t - l;
+  el.textContent = d >= 0 ? `Comissão e taxas: ${brl(d)} (${(d / l * 100).toFixed(1).replace('.', ',')}% do lance)` : 'O total está menor que o lance. Confira os valores.';
+  el.className = 'diferenca' + (d < 0 ? ' neg' : ' ok');
+}
+document.getElementById('lance').addEventListener('input', atualiza);
+document.getElementById('total').addEventListener('input', atualiza);
+atualiza();
+</script>
+{% endblock %}

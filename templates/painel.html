@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block conteudo %}
-<div class="cabeca"><h1>Painel</h1><p class="sub">Suas compras, gastos e lucro.</p></div>
+<div class="cabeca cabeca-acao">
+  <div><h1>Painel</h1><p class="sub">Suas compras, gastos e lucro.</p></div>
+  <a class="botao" href="{{ url_for('moto_registrar') }}">Registrar compra</a>
+</div>
 <div class="cards">
   <div class="card"><small>Dinheiro parado em estoque</small><b>{{ t.parado|brl }}</b></div>
   <div class="card"><small>Lucro realizado</small><b class="{{ 'pos' if t.lucro >= 0 else 'neg' }}">{{ t.lucro|brl }}</b></div>
@@ -13,13 +16,13 @@
 <div class="lista">
 {% for m in estoque %}
   <a class="item" href="{{ url_for('moto', mid=m.id) }}">
-    <div><b>{{ m.descricao }}</b> {{ m.ano or '' }}<br><small>{{ m.categoria_nome }} · {{ m.dias }} dias parada</small></div>
+    <div><b>{{ m.descricao }}</b> {{ m.ano or '' }}<br><small>{{ m.categoria_nome }}, {{ m.dias }} dias parada</small></div>
     <div class="dir"><b>{{ m.custo|brl }}</b><br><small>alvo {{ m.revenda_alvo|brl }}</small></div>
   </a>
 {% endfor %}
 </div>
 {% else %}
-<p class="vazio">Nenhuma moto em estoque. Use a <a href="{{ url_for('calculadora') }}">calculadora</a> e clique em "Comprei essa".</p>
+<p class="vazio">Nenhum veículo em estoque. <a href="{{ url_for('moto_registrar') }}">Registre sua primeira compra</a>.</p>
 {% endif %}
 
 {% if vendidas %}
@@ -27,7 +30,7 @@
 <div class="lista">
 {% for m in vendidas %}
   <a class="item" href="{{ url_for('moto', mid=m.id) }}">
-    <div><b>{{ m.descricao }}</b> {{ m.ano or '' }}<br><small>{{ m.dias }} dias · vendida {{ m.data_venda }}</small></div>
+    <div><b>{{ m.descricao }}</b> {{ m.ano or '' }}<br><small>{{ m.dias }} dias, vendida em {{ m.data_venda[8:10] }}/{{ m.data_venda[5:7] }}</small></div>
     <div class="dir"><b class="{{ 'pos' if m.lucro >= 0 else 'neg' }}">{{ m.lucro|brl }}</b><br><small>{{ '%.0f'|format(m.lucro / m.custo * 100 if m.custo else 0) }}%</small></div>
   </a>
 {% endfor %}

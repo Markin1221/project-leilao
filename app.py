@@ -70,16 +70,82 @@ def calculadora():
                 "documentacao": cfg["documentacao_padrao"]}
     for c in CAMPOS_CALC:
         dados[c] = parse_br(form.get(c), defaults.get(c, 0))
+    total_pago = parse_br(form.get("total_pago"))
+    dados["total_pago"] = total_pago
+    if total_pago and dados["lance"] and total_pago >= dados["lance"]:
+        # valor real da Copart: comissao e taxas = total - lance
+        dados["comissao_pct"] = 0
+        dados["taxas"] = total_pago - dados["lance"]
     res = analisar(dados, cfg) if dados["fipe"] or dados["revenda"] else None
     return render_template("calculadora.html", d=dados, r=res, categorias=CATEGORIAS, raw=form,
                            defaults=defaults, pad=padroes(dados["categoria"], cfg),
                            cfg_p={"venda": cfg["pessimista_venda_pct"], "manut": cfg["pessimista_manutencao_x"]})
 
 
+GASTO_LEILAO = "Comissão e taxas do leilão (total pago - lance)"
+
+
+def gravar_pago_leilao(con, mid, lance, total, data):
+    """Guarda a diferenca entre o total pago a Copart e o lance como um gasto unico."""
+    con.execute("DELETE FROM gastos WHERE moto_id=? AND descricao=?", (mid, GASTO_LEILAO))
+    if total and total > lance:
+        con.execute("INSERT INTO gastos (moto_id, data, tipo, descricao, valor) VALUES (?,?,?,?,?)",
+                    (mid, data, "Leilao", GASTO_LEILAO, round(total - lance, 2)))
+
+
+@app.route("/motos/registrar", methods=["GET", "POST"])
+def moto_registrar():
+    """Registrar uma compra com o lance e o total pago a Copart."""
+    import copart
+    cfg = carregar()
+    if request.method == "POST":
+        f = request.form
+        lance, total = parse_br(f.get("lance")), parse_br(f.get("total"))
+        data = f.get("data_compra") or hoje()
+        with conectar() as con:
+            cur = con.execute(
+                """INSERT INTO motos (descricao, ano, placa, lote, categoria, data_compra, valor_arremate,
+                   fipe, revenda_alvo, obs) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (f.get("descricao") or "Veículo sem nome", f.get("ano"), f.get("placa"), f.get("lote"),
+                 f.get("categoria"), data, lance, parse_br(f.get("fipe")), parse_br(f.get("revenda")),
+                 f.get("obs")))
+            mid = cur.lastrowid
+            gravar_pago_leilao(con, mid, lance, total, data)
+        return redirect(url_for("moto", mid=mid))
+
+    # GET: pre-preenche a partir de um lote salvo (?ln=codigo ou link)
+    pre = {"categoria": "financiamento"}
+    ln = copart.num_lote(request.args.get("ln", ""))
+    if ln:
+        with conectar() as con:
+            l = con.execute("SELECT * FROM lotes_leilao WHERE ln=?", (ln,)).fetchone()
+            if l:
+                d, r, fora, tip = analisar_lote(con, l, cfg)
+                pre = {"lote": ln, "descricao": nome_bonito(l["descricao"]), "ano": l["ano"],
+                       "fipe": l["valor_ref"], "categoria": d["categoria"],
+                       "revenda": round(r["revenda"] / 100) * 100 if r["revenda"] else "",
+                       "lance": l["valor_final"] if l["vendido"] else ""}
+    return render_template("registrar.html", pre=pre, categorias=CATEGORIAS, hoje=hoje())
+
+
+@app.route("/motos/<int:mid>/compra", methods=["POST"])
+def moto_compra(mid):
+    """Corrige o lance e o total pago de uma moto ja cadastrada."""
+    f = request.form
+    lance, total = parse_br(f.get("lance")), parse_br(f.get("total"))
+    with conectar() as con:
+        m = con.execute("SELECT data_compra FROM motos WHERE id=?", (mid,)).fetchone()
+        con.execute("UPDATE motos SET valor_arremate=? WHERE id=?", (lance, mid))
+        if total:
+            gravar_pago_leilao(con, mid, lance, total, m["data_compra"] if m else hoje())
+    return redirect(url_for("moto", mid=mid))
+
+
 @app.route("/motos/nova", methods=["POST"])
 def moto_nova():
     f = request.form
     lance = parse_br(f.get("lance"))
+    total_pago = parse_br(f.get("total_pago"))
     with conectar() as con:
         cur = con.execute(
             """INSERT INTO motos (descricao, ano, placa, lote, categoria, data_compra, valor_arremate, fipe, revenda_alvo, obs)
@@ -89,8 +155,12 @@ def moto_nova():
              parse_br(f.get("revenda")), f.get("obs")),
         )
         mid = cur.lastrowid
-        # custos que ja sao conhecidos na hora da compra
-        iniciais = [("Leilao", "Comissao do leiloeiro", lance * parse_br(f.get("comissao_pct"), 5) / 100),
+        if total_pago and total_pago >= lance:
+            gravar_pago_leilao(con, mid, lance, total_pago, f.get("data_compra") or hoje())
+            iniciais = [("Debitos", "Debitos do veiculo", parse_br(f.get("debitos")))]
+        else:
+          # custos que ja sao conhecidos na hora da compra
+          iniciais = [("Leilao", "Comissao do leiloeiro", lance * parse_br(f.get("comissao_pct"), 5) / 100),
                     ("Leilao", "Taxas do leilao (adm/patio)", parse_br(f.get("taxas"))),
                     ("Debitos", "Debitos do veiculo", parse_br(f.get("debitos")))]
         for tipo, desc, v in iniciais:
@@ -108,7 +178,10 @@ def moto(mid):
             return redirect(url_for("painel"))
         gastos = con.execute("SELECT * FROM gastos WHERE moto_id=? ORDER BY data, id", (mid,)).fetchall()
         r = resumo_moto(con, m)
-    return render_template("moto.html", m=r, gastos=gastos, hoje=hoje())
+        taxa = con.execute("SELECT COALESCE(SUM(valor),0) FROM gastos WHERE moto_id=? AND tipo='Leilao'",
+                           (mid,)).fetchone()[0]
+    return render_template("moto.html", m=r, gastos=gastos, hoje=hoje(),
+                           pago_leilao=(m["valor_arremate"] or 0) + taxa, taxa_leilao=taxa)
 
 
 @app.route("/motos/<int:mid>/gasto", methods=["POST"])

@@ -62,7 +62,8 @@
     </dl>
     {% if l.obs %}<p class="obs">{{ icone('doc') }}{{ l.obs }}</p>{% endif %}
 
-    <a class="botao" href="{{ url_for('lote_link', l=l.ln) }}">{{ icone('calc') }}Ajustar a conta</a>
+    <a class="botao" href="{{ url_for('moto_registrar', ln=l.ln) }}">{{ icone('ok') }}Comprei esse lote</a>
+    <a class="botao claro" href="{{ url_for('lote_link', l=l.ln) }}">{{ icone('calc') }}Ajustar a conta</a>
     <a class="botao claro" href="https://www.copart.com.br/lot/{{ l.ln }}" target="_blank" rel="noopener">{{ icone('fora') }}Abrir na Copart</a>
 
     {% if lances %}

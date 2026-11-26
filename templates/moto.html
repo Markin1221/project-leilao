@@ -2,10 +2,11 @@
 {% block titulo %}{{ m.descricao }}{% endblock %}
 {% block conteudo %}
 <h1>{{ m.descricao }} {{ m.ano or '' }}</h1>
-<p class="sub">{{ m.categoria_nome }}{% if m.lote %} · lote {{ m.lote }}{% endif %}{% if m.placa %} · {{ m.placa }}{% endif %} · comprada {{ m.data_compra }} · {{ m.dias }} dias</p>
+<p class="sub">{{ m.categoria_nome }}{% if m.lote %}, lote {{ m.lote }}{% endif %}{% if m.placa %}, placa {{ m.placa }}{% endif %}. Comprada em {{ m.data_compra[8:10] }}/{{ m.data_compra[5:7] }}, {{ m.dias }} dias.</p>
 
 <div class="cards">
-  <div class="card"><small>Arremate</small><b>{{ m.valor_arremate|brl }}</b></div>
+  <div class="card"><small>Lance</small><b>{{ m.valor_arremate|brl }}</b></div>
+  <div class="card"><small>Pago à Copart</small><b>{{ pago_leilao|brl }}</b><small>comissão e taxas {{ taxa_leilao|brl }}</small></div>
   <div class="card"><small>Gastos</small><b>{{ m.gastos|brl }}</b></div>
   <div class="card"><small>Custo total</small><b>{{ m.custo|brl }}</b></div>
   {% if m.lucro is not none %}
@@ -14,6 +15,16 @@
   <div class="card"><small>Lucro se vender no alvo</small><b class="{{ 'pos' if m.revenda_alvo - m.custo >= 0 else 'neg' }}">{{ (m.revenda_alvo - m.custo)|brl }}</b></div>
   {% endif %}
 </div>
+
+<details class="fipe" style="margin-top:16px">
+  <summary>Corrigir lance e total pago</summary>
+  <form method="post" action="{{ url_for('moto_compra', mid=m.id) }}" class="linha">
+    <label class="mini">Valor do lance<input name="lance" inputmode="decimal" value="{{ ('%.2f'|format(m.valor_arremate or 0)).replace('.', ',') }}"></label>
+    <label class="mini">Total pago à Copart<input name="total" inputmode="decimal" value="{{ ('%.2f'|format(pago_leilao)).replace('.', ',') }}"></label>
+    <button>Salvar</button>
+  </form>
+  <p class="nota">A diferença vira o gasto "Comissão e taxas do leilão".</p>
+</details>
 
 <h2>Gastos</h2>
 <table>

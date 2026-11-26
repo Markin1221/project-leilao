@@ -25,6 +25,7 @@
   <label>FIPE<input name="fipe" id="fipe" inputmode="decimal" value="{{ raw.fipe or '' }}"></label>
   <label>Revenda estimada <small>(vazio = FIPE × {{ '%.0f'|format(pad.fator*100) }}%)</small><input name="revenda" inputmode="decimal" value="{{ raw.revenda or '' }}"></label>
   <label>Lance<input name="lance" inputmode="decimal" value="{{ raw.lance or '' }}"></label>
+  <label>Total a pagar à Copart <small>(se já souber, substitui comissão e taxas)</small><input name="total_pago" inputmode="decimal" value="{{ raw.total_pago or '' }}"></label>
   <label>Comissão %<input name="comissao_pct" inputmode="decimal" value="{{ raw.comissao_pct or defaults.comissao_pct }}"></label>
   <label>Taxas leilão (adm/pátio)<input name="taxas" inputmode="decimal" value="{{ raw.taxas or defaults.taxas }}"></label>
   <label>Débitos (IPVA, multas)<input name="debitos" inputmode="decimal" value="{{ raw.debitos or '' }}"></label>
@@ -62,14 +63,14 @@
   {% endif %}
   {% if d.lance %}
   <form method="post" action="{{ url_for('moto_nova') }}" class="linha">
-    {% for k in ['descricao','ano','lote','categoria','fipe','lance','comissao_pct','taxas','debitos'] %}
+    {% for k in ['descricao','ano','lote','categoria','fipe','lance','total_pago','comissao_pct','taxas','debitos'] %}
     <input type="hidden" name="{{ k }}" value="{{ raw[k] or '' }}">{% endfor %}
     <input type="hidden" name="revenda" value="{{ '%.2f'|format(r.revenda) }}">
     <input type="date" name="data_compra">
     <input name="placa" placeholder="Placa (opcional)">
     <button>Comprei essa ✓</button>
   </form>
-  <p class="sub">Salva a moto com comissão, taxas e débitos já lançados como gastos. Manutenção e o resto você lança conforme gastar.</p>
+  <p class="sub">Salva a moto com comissão e taxas (ou a diferença do total pago) e débitos já lançados como gastos. Manutenção e o resto você lança conforme gastar.</p>
   {% endif %}
 </div>
 {% endif %}

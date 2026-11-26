@@ -178,3 +178,15 @@ td form{margin:0}
   .galeria{grid-template-columns:repeat(3,1fr)}.galeria a:first-child{grid-column:span 3}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* ===== registrar compra ===== */
+.cabeca-acao{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
+.form-compra{max-width:860px}
+.destaque-valores{display:grid;grid-template-columns:1fr 1fr;gap:14px;background:var(--painel);border-radius:var(--raio);padding:18px;margin-bottom:8px}
+.destaque-valores label{display:flex;flex-direction:column;gap:6px;font-weight:800;color:var(--texto)}
+.destaque-valores input{font-size:1.5rem;font-weight:800;padding:12px 14px;background:var(--fundo)}
+.diferenca{grid-column:1/-1;margin:0;color:var(--apagado);font-weight:700}
+.diferenca.ok{color:var(--verde)}
+.grande-btn{margin-top:20px;padding:14px 24px;font-size:1.05rem}
+label.mini{display:flex;flex-direction:column;gap:4px;font-size:.85rem;font-weight:700;color:var(--apagado)}
+@media (max-width:560px){.destaque-valores{grid-template-columns:1fr}}

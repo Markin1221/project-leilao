@@ -274,8 +274,10 @@ def atualizar():
     log("Pronto.")
 
 
-def finalizar(con, page, ln, motivo):
+def finalizar(con, page, ln, motivo, so_resolvido=False):
     det = detalhe(page, ln)
+    if so_resolvido and det.get("ln") and not det.get("lotSoldFlag"):
+        return False  # leilao de hoje: lote ainda nao leiloado (ou sem resultado ainda)
     if det.get("ad") and det["ad"] / 1000 > time.time() + 3600 and not det.get("lotSoldFlag"):
         # nao vendeu e ja foi remarcado para outro leilao: atualiza a data e deixa em aberto
         nova = datetime.fromtimestamp(det["ad"] / 1000).date().isoformat()
@@ -310,29 +312,32 @@ def buscar_resultados(page=None):
     hoje = date.today().isoformat()
     agora = datetime.now()
     with conectar() as con:
-        # leiloes de dias anteriores, ou de hoje depois das 15h
-        lotes = [r[0] for r in con.execute(
-            """SELECT ln FROM lotes_leilao WHERE valor_final IS NULL
-               AND (data_leilao < ? OR (data_leilao = ? AND ?))""",
-            (hoje, hoje, agora.hour >= 15))]
+        # leiloes de dias anteriores e o de hoje (no de hoje so grava quem ja tem resultado)
+        lotes = [(r[0], r[1] == hoje) for r in con.execute(
+            """SELECT ln, data_leilao FROM lotes_leilao WHERE valor_final IS NULL AND data_leilao <= ?""",
+            (hoje,))]
     if not lotes:
         log("Nenhum lote passado sem resultado.")
         return
-    log(f"Buscando resultado de {len(lotes)} lote(s) já leiloados…")
+    log(f"Buscando resultado de {len(lotes)} lote(s)…")
 
     def rodar(pg):
-        vendidos = 0
-        for i, ln in enumerate(lotes, 1):
+        vendidos = pendentes = 0
+        for i, (ln, de_hoje) in enumerate(lotes, 1):
             try:
                 with conectar() as con:
-                    finalizar(con, pg, ln, "consulta depois do leilão")
+                    if finalizar(con, pg, ln, "consulta depois do leilão", so_resolvido=de_hoje) is False:
+                        pendentes += 1
+                        time.sleep(1.2)
+                        continue
                     vendidos += con.execute("SELECT vendido FROM lotes_leilao WHERE ln=?", (ln,)).fetchone()[0] or 0
             except Exception as e:
                 log(f"  lote {ln}: erro {e}")
             time.sleep(1.2)
             if i % 50 == 0:
                 log(f"  {i}/{len(lotes)}…")
-        log(f"Resultados: {vendidos} vendidos de {len(lotes)}.")
+        log(f"Resultados: {vendidos} vendidos de {len(lotes) - pendentes} resolvidos."
+            + (f" {pendentes} do leilão de hoje ainda sem resultado." if pendentes else ""))
 
     if page is not None:
         rodar(page)
