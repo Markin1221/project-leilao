@@ -3,35 +3,56 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#18191C">
+<meta name="theme-color" content="#0B1120">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@500;600;700;800;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fira+Sans:wght@400;500;600;700;800&family=Fira+Code:wght@500;600&display=swap" rel="stylesheet">
 <link rel="icon" href="{{ url_for('static', filename='placa.svg') }}">
 <title>{% block titulo %}Painel{% endblock %} | Arremate</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=4">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=5">
+{% block cabeca_extra %}{% endblock %}
 </head>
 <body>
 {% include "_icones.html" %}
 {% set rota = request.endpoint %}
-<header class="topo">
+{% set grupos = [
+  ('Operação', [('painel','Painel','painel'),('sugestoes','Sugestões','alvo'),('veiculos','Veículos','carro')]),
+  ('Inteligência', [('analise','Análise','analise'),('pagina_modelo','Previsão','modelo'),('historico','Histórico','grafico')]),
+  ('Ferramentas', [('calculadora','Calculadora','calc'),('moto_registrar','Registrar compra','mais')])
+] %}
+<a class="pular" href="#conteudo">Pular para o conteúdo</a>
+<aside class="lateral" aria-label="Navegação">
   <a href="{{ url_for('painel') }}" class="marca" aria-label="Arremate, ir para o painel">
     <span class="marca-bloco">{{ icone('martelo') }}</span>
-    <span class="marca-nome">Arremate</span>
+    <span class="marca-txt"><b>Arremate</b><small>Copart · Vitória de Santo Antão</small></span>
   </a>
-  <form class="topo-busca" action="{{ url_for('veiculos') }}" role="search">
-    {{ icone('busca') }}
-    <input name="q" placeholder="Buscar veículo, chassi ou código" aria-label="Buscar veículo" value="{{ request.args.get('q', '') if rota == 'veiculos' else '' }}">
-  </form>
-  <a class="topo-acao" href="{{ url_for('sugestoes') }}">{{ icone('alvo') }}<span>Próximo leilão</span></a>
-</header>
-<div class="casca">
-  <nav class="lateral" aria-label="Principal">
-    {% for ep, nome, ic in [('painel','Painel','painel'),('sugestoes','Sugestões','alvo'),('veiculos','Veículos','carro'),('historico','Histórico','grafico'),('calculadora','Calculadora','calc')] %}
-    <a href="{{ url_for(ep) }}"{% if rota == ep or (ep == 'veiculos' and rota == 'ficha_lote') %} aria-current="page"{% endif %}>{{ icone(ic) }}<span>{{ nome }}</span></a>
+  <nav>
+    {% for grupo, itens in grupos %}
+    <p class="nav-grupo">{{ grupo }}</p>
+    {% for ep, nome, ic in itens %}
+    <a href="{{ url_for(ep) }}"{% if rota == ep or (ep == 'veiculos' and rota == 'ficha_lote') or (ep == 'painel' and rota == 'moto') %} aria-current="page"{% endif %}>{{ icone(ic) }}<span>{{ nome }}</span></a>
+    {% endfor %}
     {% endfor %}
   </nav>
-  <main>{% block conteudo %}{% endblock %}</main>
+</aside>
+<div class="area">
+  <header class="topo">
+    <form class="topo-busca" action="{{ url_for('veiculos') }}" role="search">
+      {{ icone('busca') }}
+      <input name="q" placeholder="Buscar veículo, chassi ou código do lote" aria-label="Buscar veículo" value="{{ request.args.get('q', '') if rota == 'veiculos' else '' }}">
+      <kbd>/</kbd>
+    </form>
+    <a class="topo-acao" href="{{ url_for('sugestoes') }}">{{ icone('alvo') }}<span>Próximo leilão</span></a>
+  </header>
+  <main id="conteudo">{% block conteudo %}{% endblock %}</main>
 </div>
+<script>
+document.addEventListener('keydown', e => {
+  if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
+    e.preventDefault(); document.querySelector('.topo-busca input').focus();
+  }
+});
+</script>
+{% block scripts %}{% endblock %}
 </body>
 </html>

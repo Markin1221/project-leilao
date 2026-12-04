@@ -56,7 +56,9 @@
     <dl class="conta">
       <div><dt>FIPE</dt><dd>{{ l.valor_ref|brl100 }}</dd></div>
       <div><dt>Revenda estimada</dt><dd>{{ r.revenda|brl100 }}</dd></div>
-      {% if an.tip.previsto %}<div><dt>Costuma sair ({{ an.tip.n }}×)</dt><dd>{{ an.tip.previsto|brl100 }}</dd></div>{% endif %}
+      {% if an.tip.base == 'modelo' %}<div><dt>Previsão do modelo</dt><dd>{{ an.tip.previsto|brl100 }} <small>({{ an.tip.pct|pct }})</small></dd></div>
+      <div><dt>Faixa provável</dt><dd>{{ an.tip.faixa[0]|brl100 }} a {{ an.tip.faixa[1]|brl100 }}</dd></div>
+      {% elif an.tip.previsto %}<div><dt>Costuma sair ({{ an.tip.n }}×)</dt><dd>{{ an.tip.previsto|brl100 }}</dd></div>{% endif %}
       <div><dt>Lucro esperado</dt><dd class="{{ 'pos' if r.esperado.lucro >= 0 else 'neg' }}">{{ r.esperado.lucro|brl100 }}</dd></div>
       <div><dt>No pior caso</dt><dd class="{{ 'pos' if r.pessimista.lucro >= 0 else 'neg' }}">{{ r.pessimista.lucro|brl100 }}</dd></div>
     </dl>

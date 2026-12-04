@@ -1,14 +1,36 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icone %}
 {% block conteudo %}
 <div class="cabeca cabeca-acao">
-  <div><h1>Painel</h1><p class="sub">Suas compras, gastos e lucro.</p></div>
-  <a class="botao" href="{{ url_for('moto_registrar') }}">Registrar compra</a>
+  <div><h1>Painel</h1><p class="sub">Suas compras, o próximo leilão e o mercado do último mês.</p></div>
+  <a class="botao" href="{{ url_for('moto_registrar') }}">{{ icone('mais') }}Registrar compra</a>
 </div>
+
 <div class="cards">
-  <div class="card"><small>Dinheiro parado em estoque</small><b>{{ t.parado|brl }}</b></div>
-  <div class="card"><small>Lucro realizado</small><b class="{{ 'pos' if t.lucro >= 0 else 'neg' }}">{{ t.lucro|brl }}</b></div>
-  <div class="card"><small>Motos vendidas</small><b>{{ t.vendidas }}</b></div>
-  <div class="card"><small>Margem média</small><b>{{ '%.0f'|format(t.margem*100) }}%</b></div>
+  <div class="card"><small>Dinheiro parado em estoque</small><b>{{ t.parado|brl100 }}</b><span class="delta">{{ estoque|length }} veículo(s)</span></div>
+  <div class="card"><small>Lucro realizado</small><b class="{{ 'pos' if t.lucro > 0 else 'neg' if t.lucro < 0 else '' }}">{{ t.lucro|brl100 }}</b><span class="delta">{{ t.vendidas }} vendido(s)</span></div>
+  <div class="card"><small>Margem média</small><b>{{ '%.0f'|format(t.margem*100) }}%</b><span class="delta">lucro ÷ custo</span></div>
+  <div class="card"><small>Mercado 30 dias</small><b>{{ m30.mediana|pct }}</b><span class="delta">mediana da FIPE em {{ m30.vendidos }} vendidos</span></div>
+</div>
+
+<div class="dois" style="margin-top:14px">
+  <div class="painel">
+    <div class="painel-cab"><div><h3>Próximos leilões</h3><p>Lotes ainda sem resultado no banco.</p></div>
+      <a class="botao claro" href="{{ url_for('sugestoes') }}">Ver sugestões</a></div>
+    <dl class="conta" style="border:0;padding:0;background:none">
+      {% for d, n, m in proximos %}<div><dt>{{ d|data_br }}</dt><dd>{{ n }} lotes, {{ m or 0 }} motos</dd></div>
+      {% else %}<div><dt>Nenhum leilão futuro salvo</dt><dd>rode atualizar_lotes.bat</dd></div>{% endfor %}
+    </dl>
+  </div>
+  <div class="painel">
+    <div class="painel-cab"><div><h3>Mercado no último mês</h3><p>Leilões do pátio nos últimos 30 dias.</p></div>
+      <a class="botao claro" href="{{ url_for('analise') }}">Abrir análise</a></div>
+    <dl class="conta" style="border:0;padding:0;background:none">
+      <div><dt>Lotes ofertados</dt><dd>{{ m30.lotes }}</dd></div>
+      <div><dt>Taxa de venda</dt><dd>{{ m30.taxa|pct }}</dd></div>
+      <div><dt>Modelo de previsão</dt><dd>{% if met %}erro médio {{ (met.mae_pct * 100)|round(1) }} pts{% else %}<a href="{{ url_for('pagina_modelo') }}">treinar</a>{% endif %}</dd></div>
+    </dl>
+  </div>
 </div>
 
 <h2>Em estoque</h2>
@@ -16,13 +38,13 @@
 <div class="lista">
 {% for m in estoque %}
   <a class="item" href="{{ url_for('moto', mid=m.id) }}">
-    <div><b>{{ m.descricao }}</b> {{ m.ano or '' }}<br><small>{{ m.categoria_nome }}, {{ m.dias }} dias parada</small></div>
-    <div class="dir"><b>{{ m.custo|brl }}</b><br><small>alvo {{ m.revenda_alvo|brl }}</small></div>
+    <div><b>{{ m.descricao|nome }}</b> {{ m.ano or '' }}<br><small>{{ m.categoria_nome }}, {{ m.dias }} dias parada</small></div>
+    <div class="dir"><b class="num">{{ m.custo|brl100 }}</b><br><small>alvo {{ m.revenda_alvo|brl100 }}</small></div>
   </a>
 {% endfor %}
 </div>
 {% else %}
-<p class="vazio">Nenhum veículo em estoque. <a href="{{ url_for('moto_registrar') }}">Registre sua primeira compra</a>.</p>
+<div class="vazio">{{ icone('carro', 'ic grande') }}<p>Nenhum veículo em estoque.</p><a class="botao" href="{{ url_for('moto_registrar') }}">Registrar a primeira compra</a></div>
 {% endif %}
 
 {% if vendidas %}
@@ -30,8 +52,8 @@
 <div class="lista">
 {% for m in vendidas %}
   <a class="item" href="{{ url_for('moto', mid=m.id) }}">
-    <div><b>{{ m.descricao }}</b> {{ m.ano or '' }}<br><small>{{ m.dias }} dias, vendida em {{ m.data_venda[8:10] }}/{{ m.data_venda[5:7] }}</small></div>
-    <div class="dir"><b class="{{ 'pos' if m.lucro >= 0 else 'neg' }}">{{ m.lucro|brl }}</b><br><small>{{ '%.0f'|format(m.lucro / m.custo * 100 if m.custo else 0) }}%</small></div>
+    <div><b>{{ m.descricao|nome }}</b> {{ m.ano or '' }}<br><small>{{ m.dias }} dias, vendida em {{ m.data_venda|data_br }}</small></div>
+    <div class="dir"><b class="num {{ 'pos' if m.lucro >= 0 else 'neg' }}">{{ m.lucro|brl100 }}</b><br><small>{{ '%.0f'|format(m.lucro / m.custo * 100 if m.custo else 0) }}%</small></div>
   </a>
 {% endfor %}
 </div>

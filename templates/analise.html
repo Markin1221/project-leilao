@@ -1,0 +1,449 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icone %}
+{% block titulo %}Análise{% endblock %}
+{% block conteudo %}
+<div class="cabeca cabeca-acao">
+  <div>
+    <h1>Análise de mercado</h1>
+    <p class="sub">Todos os lotes do banco. Filtre à esquerda; todos os números e gráficos seguem os filtros. % FIPE = valor de arremate ÷ FIPE, só de lotes vendidos.</p>
+  </div>
+  <div style="display:flex;gap:8px">
+    <button class="claro" id="exportar" type="button">{{ icone('baixar') }}Exportar CSV</button>
+  </div>
+</div>
+
+<div class="analise-grade">
+  <aside class="filtro-col" aria-label="Filtros">
+    <div class="filtro-topo">
+      <h3>{{ icone('filtro') }}Filtros</h3>
+      <button class="link-btn" type="button" id="limpar">Limpar tudo</button>
+    </div>
+    <div id="filtros"><div class="carregando"><span class="spin"></span>Carregando dados…</div></div>
+  </aside>
+
+  <section aria-live="polite">
+    <div class="chips" id="chips"></div>
+    <div class="kpis" id="kpis"></div>
+    <div class="insights" id="insights"></div>
+
+    <div class="graficos">
+      <div class="painel">
+        <div class="painel-cab"><div><h3>Distribuição do arremate (% da FIPE)</h3><p>Quantos lotes vendidos saíram em cada faixa.</p></div></div>
+        <div class="grafico"><canvas id="g-hist" role="img" aria-label="Histograma do percentual da FIPE"></canvas></div>
+      </div>
+      <div class="painel">
+        <div class="painel-cab"><div><h3>FIPE × valor de arremate</h3><p>Cada ponto é um lote vendido. Linhas tracejadas: 30%, 50% e 70% da FIPE.</p></div></div>
+        <div class="grafico"><canvas id="g-disp" role="img" aria-label="Dispersão FIPE contra valor de arremate"></canvas></div>
+      </div>
+      <div class="painel">
+        <div class="painel-cab"><div><h3>% da FIPE por leilão</h3><p>Mediana e faixa central (25% a 75%). Só leilões com 15 lotes ou mais.</p></div></div>
+        <div class="grafico"><canvas id="g-tend" role="img" aria-label="Mediana do percentual da FIPE por leilão"></canvas></div>
+      </div>
+      <div class="painel">
+        <div class="painel-cab"><div><h3>Lotes e vendas por leilão</h3><p>Ofertados e vendidos em cada data (15 lotes ou mais).</p></div></div>
+        <div class="grafico"><canvas id="g-vol" role="img" aria-label="Lotes ofertados e vendidos por leilão"></canvas></div>
+      </div>
+
+      <div class="painel largo">
+        <div class="painel-cab">
+          <div><h3>Comparar grupos</h3><p>Barra = faixa central (25% a 75%) do % da FIPE; traço branco = mediana. Taxa = % dos ofertados que venderam.</p></div>
+          <label class="mini" style="min-width:200px">Agrupar por<select id="cmp-dim"></select></label>
+        </div>
+        <div id="comparar"></div>
+      </div>
+
+      <div class="painel largo">
+        <div class="painel-cab"><div><h3>Mapa: condição do lote × monta</h3><p>Mediana do % da FIPE e quantidade de vendidos. Mais escuro = sai mais caro.</p></div></div>
+        <div class="tabela-rolagem" id="mapa"></div>
+      </div>
+
+      <div class="painel largo">
+        <div class="painel-cab"><div><h3>Modelos</h3><p>Clique no cabeçalho para ordenar. Só modelos com ao menos 2 lotes.</p></div></div>
+        <div class="tabela-rolagem" id="modelos"></div>
+      </div>
+
+      <div class="painel largo">
+        <div class="painel-cab"><div><h3>Tabela dinâmica</h3><p>Monte o cruzamento que quiser.</p></div></div>
+        <div class="pivo-ctrl">
+          <label>Linhas<select id="pv-lin"></select></label>
+          <label>Colunas<select id="pv-col"></select></label>
+          <label>Métrica<select id="pv-met"></select></label>
+          <button class="claro" type="button" id="pv-csv">{{ icone('baixar') }}CSV da tabela</button>
+        </div>
+        <div class="tabela-rolagem" id="pivo"></div>
+      </div>
+
+      <div class="painel largo">
+        <div class="painel-cab"><div><h3>Lotes filtrados</h3><p id="lotes-info"></p></div></div>
+        <div class="tabela-rolagem" id="lotes"></div>
+      </div>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for("static", filename="vendor/chart.umd.min.js") }}"></script>
+<script>
+(() => {
+// ---------- configuração ----------
+const DIMS = {
+  tipo: 'Tipo de veículo', marca: 'Marca', modelo: 'Modelo', cat: 'Condição do lote', dano: 'Monta',
+  cond: 'Funcionamento', comb: 'Combustível', doc: 'Documento', comit: 'Comitente', local: 'Local físico',
+  chave: 'Chave', situ: 'Situação', faixa_idade: 'Idade', faixa_fipe: 'Faixa de FIPE', data: 'Leilão (data)', dia: 'Dia da semana'
+};
+const FILTRAVEIS = ['situ', 'tipo', 'marca', 'modelo', 'cat', 'dano', 'cond', 'doc', 'comb', 'comit', 'local', 'chave'];
+const METRICAS = {
+  n: ['Quantidade de lotes', v => v.length, 'int'],
+  vend: ['Vendidos', v => v.filter(r => r.situ === 'Vendido').length, 'int'],
+  taxa: ['Taxa de venda', v => { const d = v.filter(r => r.situ === 'Vendido' || r.situ === 'Não vendido'); return d.length ? d.filter(r => r.situ === 'Vendido').length / d.length : null; }, 'pct'],
+  med: ['Mediana % FIPE', v => quant(v.map(r => r.pct), .5), 'pct'],
+  media: ['Média % FIPE', v => media(v.map(r => r.pct)), 'pct'],
+  valor: ['Mediana valor arremate', v => quant(v.map(r => r.final), .5), 'brl'],
+  soma: ['Volume arrematado (R$)', v => soma(v.map(r => r.final)), 'brl'],
+  fipe: ['Mediana FIPE', v => quant(v.map(r => r.fipe), .5), 'brl'],
+};
+const COR = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23'];
+const CINZA = '#5B6A86';
+const TXT = '#E6EDF7', TXT2 = '#9AA8C2', GRADE = '#1E2A44';
+const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+
+// ---------- utilidades ----------
+const nums = a => a.filter(x => x != null && !isNaN(x));
+function quant(a, q) { a = nums(a).sort((x, y) => x - y); if (!a.length) return null; const p = (a.length - 1) * q, b = Math.floor(p); return a[b + 1] !== undefined ? a[b] + (p - b) * (a[b + 1] - a[b]) : a[b]; }
+const media = a => { a = nums(a); return a.length ? a.reduce((s, x) => s + x, 0) / a.length : null; };
+const soma = a => nums(a).reduce((s, x) => s + x, 0);
+const brl = v => v == null ? '–' : 'R$ ' + Math.round(v).toLocaleString('pt-BR');
+const brlK = v => v == null ? '–' : (Math.abs(v) >= 1e6 ? 'R$ ' + (v / 1e6).toLocaleString('pt-BR', {maximumFractionDigits: 1}) + ' mi' : Math.abs(v) >= 1e3 ? 'R$ ' + (v / 1e3).toLocaleString('pt-BR', {maximumFractionDigits: 1}) + ' mil' : brl(v));
+const pct = (v, c = 0) => v == null ? '–' : (v * 100).toLocaleString('pt-BR', {minimumFractionDigits: c, maximumFractionDigits: c}) + '%';
+const int = v => v == null ? '–' : Math.round(v).toLocaleString('pt-BR');
+const fmt = (v, t) => t === 'pct' ? pct(v, 1) : t === 'brl' ? brl(v) : int(v);
+const dataBR = d => d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '';
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const grupo = (v, k) => v.reduce((m, r) => { const g = r[k] ?? '–'; (m[g] = m[g] || []).push(r); return m; }, {});
+
+let DADOS = [], F = {};
+const estado = { sel: {}, faixa: {}, busca: {}, cmp: 'cat', pv: { lin: 'tipo', col: 'cat', met: 'med' }, ord: { modelos: ['vend', -1], lotes: ['data', -1] } };
+
+// ---------- carregar ----------
+fetch('{{ url_for("api_analise") }}').then(r => r.json()).then(d => {
+  DADOS = d.map(r => {
+    r.faixa_idade = r.idade == null ? 'Sem ano' : r.idade <= 2 ? '0–2 anos' : r.idade <= 5 ? '3–5 anos' : r.idade <= 10 ? '6–10 anos' : r.idade <= 15 ? '11–15 anos' : '16+ anos';
+    const f = r.fipe || 0;
+    r.faixa_fipe = !f ? 'Sem FIPE' : f < 20000 ? 'Até 20 mil' : f < 40000 ? '20–40 mil' : f < 70000 ? '40–70 mil' : f < 120000 ? '70–120 mil' : '120 mil+';
+    r.dia = r.data ? DIAS[new Date(r.data + 'T12:00').getDay()] : '–';
+    return r;
+  });
+  try { Object.assign(estado, JSON.parse(localStorage.getItem('arremate-analise') || '{}')); } catch (e) {}
+  montarFiltros(); montarControles(); atualizar();
+}).catch(() => {
+  document.getElementById('filtros').innerHTML = '<p class="aviso">Não consegui carregar os dados. Recarregue a página.</p>';
+});
+
+// ---------- filtros ----------
+function montarFiltros() {
+  const datas = nums(DADOS.map(r => r.data)).sort();
+  const anos = nums(DADOS.map(r => r.ano));
+  let h = `
+  <details class="f-bloco" open><summary>Período</summary>
+    <div class="f-faixa"><input type="date" id="f-d0" aria-label="De" min="${datas[0]}" max="${datas.at(-1)}"><input type="date" id="f-d1" aria-label="Até" min="${datas[0]}" max="${datas.at(-1)}"></div>
+    <div class="segmento" id="f-per">
+      <button type="button" data-d="7">7 dias</button><button type="button" data-d="30">30 dias</button><button type="button" data-d="90">90 dias</button><button type="button" data-d="0">Tudo</button>
+    </div>
+  </details>`;
+  for (const k of FILTRAVEIS) {
+    const cont = {}; DADOS.forEach(r => cont[r[k]] = (cont[r[k]] || 0) + 1);
+    const ops = Object.entries(cont).sort((a, b) => b[1] - a[1]);
+    const busca = ops.length > 12 ? `<input class="f-busca" placeholder="Buscar ${DIMS[k].toLowerCase()}" data-busca="${k}" aria-label="Buscar ${DIMS[k]}">` : '';
+    h += `<details class="f-bloco" ${k === 'situ' || k === 'tipo' ? 'open' : ''}><summary>${DIMS[k]}<span class="cont" id="c-${k}" hidden></span></summary>${busca}
+      <div class="f-opcoes" data-dim="${k}">${ops.map(([v, n]) => `<label data-v="${esc(v).toLowerCase()}"><input type="checkbox" value="${esc(v)}"><span>${esc(v)}</span><em>${n}</em></label>`).join('')}</div></details>`;
+  }
+  const faixa = (id, rot, a, b, ph0, ph1) => `<details class="f-bloco"><summary>${rot}</summary><div class="f-faixa"><input inputmode="decimal" id="${id}0" placeholder="${ph0}" aria-label="${rot} mínimo"><input inputmode="decimal" id="${id}1" placeholder="${ph1}" aria-label="${rot} máximo"></div></details>`;
+  h += faixa('f-ano', 'Ano do veículo', 0, 0, 'De ' + Math.min(...anos), 'Até ' + Math.max(...anos));
+  h += faixa('f-fipe', 'FIPE (R$)', 0, 0, 'Mínimo', 'Máximo');
+  h += faixa('f-pct', '% da FIPE', 0, 0, 'Ex.: 30', 'Ex.: 60');
+  document.getElementById('filtros').innerHTML = h;
+
+  // restaurar
+  for (const [k, vals] of Object.entries(estado.sel)) vals.forEach(v => { const c = document.querySelector(`.f-opcoes[data-dim="${k}"] input[value="${CSS.escape(v)}"]`); if (c) c.checked = true; });
+  for (const [id, v] of Object.entries(estado.faixa)) { const el = document.getElementById(id); if (el) el.value = v; }
+
+  document.getElementById('filtros').addEventListener('change', lerFiltros);
+  document.getElementById('filtros').addEventListener('input', e => {
+    if (e.target.dataset.busca) {
+      const q = e.target.value.toLowerCase();
+      e.target.nextElementSibling.querySelectorAll('label').forEach(l => l.hidden = q && !l.dataset.v.includes(q));
+    } else if (e.target.id && e.target.id.startsWith('f-')) { clearTimeout(lerFiltros.t); lerFiltros.t = setTimeout(lerFiltros, 300); }
+  });
+  document.getElementById('f-per').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const d = +b.dataset.d, fim = datas.at(-1);
+    document.getElementById('f-d1').value = d ? fim : '';
+    document.getElementById('f-d0').value = d ? new Date(new Date(fim + 'T12:00') - d * 864e5).toISOString().slice(0, 10) : '';
+    lerFiltros();
+  });
+}
+
+function lerFiltros() {
+  estado.sel = {};
+  document.querySelectorAll('.f-opcoes').forEach(box => {
+    const v = [...box.querySelectorAll('input:checked')].map(i => i.value);
+    if (v.length) estado.sel[box.dataset.dim] = v;
+    const c = document.getElementById('c-' + box.dataset.dim); c.hidden = !v.length; c.textContent = v.length;
+  });
+  estado.faixa = {};
+  document.querySelectorAll('#filtros input[id^="f-"]').forEach(i => { if (i.value) estado.faixa[i.id] = i.value; });
+  atualizar();
+}
+
+document.getElementById('limpar').addEventListener('click', () => {
+  document.querySelectorAll('#filtros input').forEach(i => i.type === 'checkbox' ? i.checked = false : i.value = '');
+  lerFiltros();
+});
+
+function filtrar() {
+  const num = id => { const v = estado.faixa[id]; return v == null ? null : parseFloat(String(v).replace(/\./g, '').replace(',', '.')); };
+  const d0 = estado.faixa['f-d0'], d1 = estado.faixa['f-d1'];
+  const a0 = num('f-ano0'), a1 = num('f-ano1'), p0 = num('f-fipe0'), p1 = num('f-fipe1'), q0 = num('f-pct0'), q1 = num('f-pct1');
+  return DADOS.filter(r => {
+    for (const [k, vals] of Object.entries(estado.sel)) if (!vals.includes(String(r[k]))) return false;
+    if (d0 && r.data < d0) return false; if (d1 && r.data > d1) return false;
+    if (a0 != null && !(r.ano >= a0)) return false; if (a1 != null && !(r.ano <= a1)) return false;
+    if (p0 != null && !(r.fipe >= p0)) return false; if (p1 != null && !(r.fipe <= p1)) return false;
+    if (q0 != null && !(r.pct * 100 >= q0)) return false; if (q1 != null && !(r.pct * 100 <= q1)) return false;
+    return true;
+  });
+}
+
+function chips() {
+  const el = document.getElementById('chips'); let h = '';
+  for (const [k, vals] of Object.entries(estado.sel)) vals.forEach(v => h += `<span class="chip">${DIMS[k]}: ${esc(v)}<button type="button" aria-label="Remover ${esc(v)}" data-k="${k}" data-v="${esc(v)}">×</button></span>`);
+  const nomes = {'f-d0': 'De', 'f-d1': 'Até', 'f-ano0': 'Ano ≥', 'f-ano1': 'Ano ≤', 'f-fipe0': 'FIPE ≥', 'f-fipe1': 'FIPE ≤', 'f-pct0': '% FIPE ≥', 'f-pct1': '% FIPE ≤'};
+  for (const [id, v] of Object.entries(estado.faixa)) h += `<span class="chip">${nomes[id] || id} ${esc(id.startsWith('f-d') ? dataBR(v) + '/' + v.slice(0, 4) : v)}<button type="button" aria-label="Remover filtro" data-f="${id}">×</button></span>`;
+  el.innerHTML = h;
+}
+document.getElementById('chips').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.f) document.getElementById(b.dataset.f).value = '';
+  else { const c = document.querySelector(`.f-opcoes[data-dim="${b.dataset.k}"] input[value="${CSS.escape(b.dataset.v)}"]`); if (c) c.checked = false; }
+  lerFiltros();
+});
+
+// ---------- controles de comparação / pivô ----------
+function montarControles() {
+  const op = (sel, obj, atual) => { sel.innerHTML = Object.entries(obj).map(([k, v]) => `<option value="${k}" ${k === atual ? 'selected' : ''}>${Array.isArray(v) ? v[0] : v}</option>`).join(''); };
+  op(document.getElementById('cmp-dim'), DIMS, estado.cmp);
+  op(document.getElementById('pv-lin'), DIMS, estado.pv.lin);
+  op(document.getElementById('pv-col'), {'': '(nenhuma)', ...DIMS}, estado.pv.col);
+  op(document.getElementById('pv-met'), METRICAS, estado.pv.met);
+  document.getElementById('cmp-dim').onchange = e => { estado.cmp = e.target.value; atualizar(); };
+  ['lin', 'col', 'met'].forEach(k => document.getElementById('pv-' + k).onchange = e => { estado.pv[k] = e.target.value; atualizar(); });
+}
+
+// ---------- gráficos ----------
+Chart.defaults.color = TXT2; Chart.defaults.borderColor = GRADE;
+Chart.defaults.font.family = '"Fira Sans", system-ui, sans-serif'; Chart.defaults.font.size = 12;
+Chart.defaults.plugins.tooltip.backgroundColor = '#0B1120'; Chart.defaults.plugins.tooltip.borderColor = '#2A3A5C';
+Chart.defaults.plugins.tooltip.borderWidth = 1; Chart.defaults.plugins.tooltip.padding = 10;
+Chart.defaults.plugins.tooltip.titleColor = TXT; Chart.defaults.plugins.tooltip.bodyColor = TXT;
+Chart.defaults.plugins.legend.labels.usePointStyle = true; Chart.defaults.plugins.legend.labels.boxWidth = 8;
+Chart.defaults.maintainAspectRatio = false;
+const G = {};
+function grafico(id, cfg) { if (G[id]) G[id].destroy(); G[id] = new Chart(document.getElementById(id), cfg); }
+const eixoPct = { ticks: { callback: v => (v * 100).toFixed(0) + '%' }, grid: { color: GRADE }, border: { display: false } };
+
+function desenhar(v) {
+  const vend = v.filter(r => r.pct != null);
+  // histograma
+  const bins = Array.from({length: 18}, (_, i) => i * 0.05);
+  const cont = bins.map(b => vend.filter(r => r.pct >= b && r.pct < b + 0.05).length);
+  const med = quant(vend.map(r => r.pct), .5);
+  grafico('g-hist', { type: 'bar', data: { labels: bins.map(b => `${Math.round(b * 100)}–${Math.round(b * 100 + 5)}%`),
+    datasets: [{ label: 'Lotes vendidos', data: cont, backgroundColor: bins.map(b => med != null && med >= b && med < b + .05 ? '#60A5FA' : '#338ced'), borderRadius: 4, borderSkipped: 'bottom', barPercentage: .92, categoryPercentage: .96 }] },
+    options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => `${c.raw} lotes` } } },
+      scales: { x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 9 } }, y: { grid: { color: GRADE }, border: { display: false }, ticks: { precision: 0 } } } } });
+
+  // dispersão: até 3 condições + outros
+  const topCats = Object.entries(grupo(vend, 'cat')).sort((a, b) => b[1].length - a[1].length).slice(0, 3).map(x => x[0]);
+  const series = [...topCats.map((c, i) => ({ label: c, cor: COR[i], f: r => r.cat === c })), { label: 'Outras', cor: CINZA, f: r => !topCats.includes(r.cat) }];
+  const maxF = Math.max(10000, ...vend.map(r => r.fipe || 0));
+  const minF = Math.max(1000, Math.min(...vend.map(r => r.fipe || 1e9)));
+  const ref = p => ({ type: 'line', label: `${p * 100}%`, data: [{x: minF, y: minF * p}, {x: maxF, y: maxF * p}], borderColor: '#3A4A6B', borderDash: [4, 4], borderWidth: 1, pointRadius: 0, pointHitRadius: 0 });
+  grafico('g-disp', { type: 'scatter', data: { datasets: [
+      ...series.map(s => ({ label: s.label, data: vend.filter(s.f).map(r => ({ x: r.fipe, y: r.final, r })), backgroundColor: s.cor + 'cc', borderColor: '#111A2E', borderWidth: 1, pointRadius: 4, pointHoverRadius: 6 })).filter(d => d.data.length),
+      ref(.3), ref(.5), ref(.7)] },
+    options: { plugins: { legend: { labels: { filter: i => !i.text.endsWith('%') } },
+      tooltip: { filter: i => i.raw.r, callbacks: { label: c => { const r = c.raw.r; return [`${r.modelo} ${r.ano || ''}`, `FIPE ${brl(r.fipe)} · saiu ${brl(r.final)} (${pct(r.pct)})`, `${r.cat} · ${r.dano}`]; } } } },
+      onClick: (e, els) => { const r = els[0] && els[0].element.$context.raw.r; if (r) window.open('/lotes/' + r.ln, '_blank'); },
+      scales: { x: { type: 'logarithmic', title: { display: true, text: 'FIPE (escala log)' }, ticks: { callback: v => [5e3,1e4,2e4,5e4,1e5,2e5,5e5].includes(v) ? brlK(v) : '' , maxRotation: 0 }, grid: { color: GRADE } },
+        y: { type: 'logarithmic', title: { display: true, text: 'Arremate (escala log)' }, ticks: { callback: v => [1e3,2e3,5e3,1e4,2e4,5e4,1e5,2e5,5e5].includes(v) ? brlK(v) : '' }, grid: { color: GRADE }, border: { display: false } } } } });
+
+  // por leilão (só datas com 5+ lotes)
+  const porData = Object.entries(grupo(v, 'data')).filter(([, g]) => g.length >= 15).sort((a, b) => a[0] < b[0] ? -1 : 1);
+  const labels = porData.map(([d]) => dataBR(d));
+  const m = porData.map(([, g]) => quant(g.map(r => r.pct), .5)), q1 = porData.map(([, g]) => quant(g.map(r => r.pct), .25)), q3 = porData.map(([, g]) => quant(g.map(r => r.pct), .75));
+  grafico('g-tend', { type: 'line', data: { labels, datasets: [
+      { label: '75%', data: q3, borderWidth: 0, pointRadius: 0, backgroundColor: '#338ced26', fill: '+1' },
+      { label: '25%', data: q1, borderWidth: 0, pointRadius: 0, fill: false },
+      { label: 'Mediana', data: m, borderColor: '#338ced', backgroundColor: '#338ced', borderWidth: 2, pointRadius: 4, pointBorderColor: '#111A2E', pointBorderWidth: 2, tension: .25, spanGaps: true }] },
+    options: { interaction: { mode: 'index', intersect: false }, plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => ({ '75%': 'Faixa alta', '25%': 'Faixa baixa', 'Mediana': 'Mediana' })[c.dataset.label] + ': ' + pct(c.raw, 1) } } },
+      scales: { x: { grid: { display: false } }, y: eixoPct } } });
+  grafico('g-vol', { type: 'bar', data: { labels, datasets: [
+      { label: 'Ofertados', data: porData.map(([, g]) => g.length), backgroundColor: '#338ced', borderRadius: 4, borderSkipped: 'bottom' },
+      { label: 'Vendidos', data: porData.map(([, g]) => g.filter(r => r.situ === 'Vendido').length), backgroundColor: '#e76624', borderRadius: 4, borderSkipped: 'bottom' }] },
+    options: { interaction: { mode: 'index', intersect: false }, plugins: { legend: { position: 'top', align: 'end' } },
+      scales: { x: { grid: { display: false } }, y: { grid: { color: GRADE }, border: { display: false }, ticks: { precision: 0 } } } } });
+}
+
+// ---------- KPIs e insights ----------
+function kpis(v) {
+  const vend = v.filter(r => r.situ === 'Vendido'), dec = v.filter(r => r.situ === 'Vendido' || r.situ === 'Não vendido');
+  const p = v.map(r => r.pct);
+  const k = [
+    ['Lotes', int(v.length), `${new Set(v.map(r => r.data)).size} leilões`],
+    ['Vendidos', int(vend.length), dec.length ? `${pct(vend.length / dec.length)} de venda` : ''],
+    ['Mediana % FIPE', pct(quant(p, .5), 1), `faixa ${pct(quant(p, .25))}–${pct(quant(p, .75))}`],
+    ['Arremate mediano', brlK(quant(vend.map(r => r.final), .5)), `FIPE mediana ${brlK(quant(vend.map(r => r.fipe), .5))}`],
+    ['Volume arrematado', brlK(soma(vend.map(r => r.final))), `de ${brlK(soma(vend.map(r => r.fipe)))} em FIPE`],
+    ['Desconto médio', pct(1 - media(p)), 'abaixo da FIPE'],
+  ];
+  document.getElementById('kpis').innerHTML = k.map(([a, b, c]) => `<div class="kpi"><small>${a}</small><b>${b}</b><span>${c}</span></div>`).join('');
+}
+
+function insights(v) {
+  const out = [];
+  const vend = v.filter(r => r.pct != null);
+  if (vend.length < 8) { document.getElementById('insights').innerHTML = ''; return; }
+  const porGrupo = k => Object.entries(grupo(vend, k)).filter(([, g]) => g.length >= 5).map(([n, g]) => [n, quant(g.map(r => r.pct), .5), g.length]).sort((a, b) => b[1] - a[1]);
+  const c = porGrupo('cat');
+  if (c.length >= 2) out.push(`<b>${c[0][0]}</b> sai em mediana a <b>${pct(c[0][1])}</b> da FIPE; <b>${c.at(-1)[0]}</b> a <b>${pct(c.at(-1)[1])}</b> (${Math.round((c[0][1] - c.at(-1)[1]) * 100)} pontos de diferença).`);
+  const t = porGrupo('tipo');
+  if (t.length >= 2) out.push(`Entre os tipos, <b>${t[0][0]}</b> é o que sai mais caro (<b>${pct(t[0][1])}</b>) e <b>${t.at(-1)[0]}</b> o mais barato (<b>${pct(t.at(-1)[1])}</b>).`);
+  const vit = vend.filter(r => r.local === 'Vitória de Santo Antão'), fora = vend.filter(r => r.local !== 'Vitória de Santo Antão');
+  if (vit.length >= 5 && fora.length >= 5) { const d = quant(vit.map(r => r.pct), .5) - quant(fora.map(r => r.pct), .5); out.push(`Lotes fisicamente em outro pátio saem <b>${Math.abs(Math.round(d * 100))} pontos ${d > 0 ? 'mais baratos' : 'mais caros'}</b> que os de Vitória (frete pesa no lance).`); }
+  const ch = vend.filter(r => r.chave === 'Sim'), sem = vend.filter(r => r.chave === 'Não');
+  if (ch.length >= 5 && sem.length >= 5) { const d = quant(ch.map(r => r.pct), .5) - quant(sem.map(r => r.pct), .5); out.push(`Com chave sai <b>${Math.abs(Math.round(d * 100))} pontos ${d >= 0 ? 'mais caro' : 'mais barato'}</b> que sem chave.`); }
+  const dec = v.filter(r => r.situ === 'Vendido' || r.situ === 'Não vendido');
+  const tx = Object.entries(grupo(dec, 'tipo')).filter(([, g]) => g.length >= 8).map(([n, g]) => [n, g.filter(r => r.situ === 'Vendido').length / g.length]).sort((a, b) => a[1] - b[1]);
+  if (tx.length >= 2) out.push(`Menor taxa de venda: <b>${tx[0][0]}</b> (${pct(tx[0][1])} vendem). Maior: <b>${tx.at(-1)[0]}</b> (${pct(tx.at(-1)[1])}). Onde vende pouco, há mais chance de levar barato.`);
+  const id = porGrupo('faixa_idade');
+  if (id.length >= 3) out.push(`Por idade, <b>${id[0][0]}</b> retém mais valor (${pct(id[0][1])} da FIPE) e <b>${id.at(-1)[0]}</b> menos (${pct(id.at(-1)[1])}).`);
+  document.getElementById('insights').innerHTML = out.slice(0, 6).map(t => `<div class="insight"><span>${t}</span></div>`).join('');
+}
+
+// ---------- comparar grupos (faixas) ----------
+function comparar(v) {
+  const k = estado.cmp;
+  const linhas = Object.entries(grupo(v, k)).map(([n, g]) => {
+    const p = g.map(r => r.pct), dec = g.filter(r => r.situ === 'Vendido' || r.situ === 'Não vendido');
+    return { n, tot: g.length, vend: nums(p).length, q1: quant(p, .25), med: quant(p, .5), q3: quant(p, .75), taxa: dec.length ? g.filter(r => r.situ === 'Vendido').length / dec.length : null };
+  }).filter(l => l.vend >= 1).sort((a, b) => k === 'data' ? (a.n < b.n ? -1 : 1) : (b.med - a.med));
+  if (!linhas.length) { document.getElementById('comparar').innerHTML = '<p class="vazio">Sem lotes vendidos nesse filtro.</p>'; return; }
+  const max = Math.min(1.1, Math.max(.8, ...linhas.map(l => l.q3 || 0)) + .05);
+  const x = p => (p / max * 100).toFixed(2) + '%';
+  const refs = [.25, .5, .75].filter(p => p < max).map(p => `<i class="grade-ref" style="left:${x(p)}"></i>`).join('');
+  let h = `<div class="eixo-faixa"><span>${DIMS[k]}</span><span style="text-align:right">Vend.</span><div><span>0%</span><span>${pct(max / 2)}</span><span>${pct(max)}</span></div><span style="text-align:right">Mediana</span></div><div class="faixas">`;
+  linhas.slice(0, 40).forEach(l => {
+    h += `<div class="faixa-linha" title="${esc(l.n)}: ${l.vend} vendidos de ${l.tot}; faixa ${pct(l.q1)}–${pct(l.q3)}; taxa de venda ${pct(l.taxa)}">
+      <span class="rot">${esc(k === 'data' ? dataBR(l.n) : l.n)}</span><span class="n">${l.vend}</span>
+      <div class="trilho">${refs}<i class="iqr" style="left:${x(l.q1)};width:calc(${x(l.q3)} - ${x(l.q1)})"></i><i class="mediana" style="left:${x(l.med)}"></i></div>
+      <span class="med">${pct(l.med)}</span></div>`;
+  });
+  if (linhas.length > 40) h += `<p class="nota">Mostrando 40 de ${linhas.length} grupos. Use os filtros para ver outros.</p>`;
+  document.getElementById('comparar').innerHTML = h + '</div>';
+}
+
+// ---------- mapa de calor ----------
+function mapa(v) {
+  const vend = v.filter(r => r.pct != null);
+  const linhas = Object.entries(grupo(vend, 'cat')).sort((a, b) => b[1].length - a[1].length).map(x => x[0]);
+  const cols = Object.entries(grupo(vend, 'dano')).sort((a, b) => b[1].length - a[1].length).map(x => x[0]);
+  if (!linhas.length) { document.getElementById('mapa').innerHTML = '<p class="vazio" style="padding:16px">Sem lotes vendidos nesse filtro.</p>'; return; }
+  const cor = p => { const t = Math.max(0, Math.min(1, (p - .15) / .6)); const a = [23, 34, 59], b = [37, 125, 224]; return `rgb(${a.map((x, i) => Math.round(x + (b[i] - x) * t)).join(',')})`; };
+  let h = '<table class="mapa"><thead><tr><th>Condição \\ Monta</th>' + cols.map(c => `<th>${esc(c)}</th>`).join('') + '<th>Total</th></tr></thead><tbody>';
+  linhas.forEach(l => {
+    h += `<tr><td>${esc(l)}</td>`;
+    cols.forEach(c => { const g = vend.filter(r => r.cat === l && r.dano === c); const m = quant(g.map(r => r.pct), .5);
+      h += g.length ? `<td class="cel" style="background:${cor(m)}" title="${esc(l)} · ${esc(c)}: ${g.length} vendidos">${pct(m)}<small>${g.length} ${g.length === 1 ? 'lote' : 'lotes'}</small></td>` : '<td class="apagado">·</td>'; });
+    const g = vend.filter(r => r.cat === l); h += `<td class="cel">${pct(quant(g.map(r => r.pct), .5))}<small>${g.length} lotes</small></td></tr>`;
+  });
+  document.getElementById('mapa').innerHTML = h + '</tbody></table>';
+}
+
+// ---------- tabelas ordenáveis ----------
+function tabela(id, cols, linhas, chaveOrd) {
+  const [k, dir] = estado.ord[chaveOrd];
+  linhas.sort((a, b) => { const x = a[k], y = b[k]; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * dir; });
+  let h = `<table class="ordenavel"><thead><tr>${cols.map(c => `<th data-k="${c.k}" class="${c.dir ? 'dir' : ''}" ${c.k === k ? `aria-sort="${dir > 0 ? 'ascending' : 'descending'}"` : ''}>${c.t}</th>`).join('')}</tr></thead><tbody>`;
+  linhas.slice(0, 300).forEach(l => h += `<tr>${cols.map(c => `<td class="${c.dir ? 'dir' : ''}">${c.f ? c.f(l) : esc(l[c.k])}</td>`).join('')}</tr>`);
+  if (!linhas.length) h += `<tr><td colspan="${cols.length}" class="apagado">Nada com esses filtros.</td></tr>`;
+  const el = document.getElementById(id); el.innerHTML = h + '</tbody></table>';
+  el.querySelector('thead').onclick = e => { const th = e.target.closest('th'); if (!th) return; const o = estado.ord[chaveOrd]; estado.ord[chaveOrd] = [th.dataset.k, o[0] === th.dataset.k ? -o[1] : -1]; atualizar(true); };
+}
+
+function modelos(v) {
+  const linhas = Object.entries(grupo(v, 'modelo')).filter(([, g]) => g.length >= 2).map(([n, g]) => {
+    const p = g.map(r => r.pct), dec = g.filter(r => r.situ === 'Vendido' || r.situ === 'Não vendido'), vend = g.filter(r => r.situ === 'Vendido');
+    return { modelo: n, tipo: g[0].tipo, lotes: g.length, vend: vend.length, taxa: dec.length ? vend.length / dec.length : null,
+      med: quant(p, .5), q1: quant(p, .25), q3: quant(p, .75), valor: quant(vend.map(r => r.final), .5), fipe: quant(g.map(r => r.fipe), .5),
+      ult: vend.map(r => r.data).sort().at(-1) || null };
+  });
+  tabela('modelos', [
+    { k: 'modelo', t: 'Modelo' }, { k: 'tipo', t: 'Tipo' }, { k: 'lotes', t: 'Lotes', dir: 1 }, { k: 'vend', t: 'Vendidos', dir: 1 },
+    { k: 'taxa', t: 'Taxa venda', dir: 1, f: l => pct(l.taxa) }, { k: 'med', t: 'Mediana % FIPE', dir: 1, f: l => `<b>${pct(l.med, 1)}</b>` },
+    { k: 'q1', t: 'Faixa central', dir: 1, f: l => l.q1 == null ? '–' : `${pct(l.q1)}–${pct(l.q3)}` },
+    { k: 'valor', t: 'Arremate mediano', dir: 1, f: l => brl(l.valor) }, { k: 'fipe', t: 'FIPE mediana', dir: 1, f: l => brl(l.fipe) },
+    { k: 'ult', t: 'Última venda', dir: 1, f: l => l.ult ? dataBR(l.ult) : '–' }], linhas, 'modelos');
+}
+
+function lotes(v) {
+  document.getElementById('lotes-info').textContent = `${v.length} lotes. A tabela mostra até 300; o CSV exporta todos.`;
+  const cor = s => s === 'Vendido' ? 'pos' : s === 'Não vendido' ? 'neg' : 'apagado';
+  tabela('lotes', [
+    { k: 'data', t: 'Leilão', f: l => dataBR(l.data) }, { k: 'lote', t: 'Lote', dir: 1, f: l => l.lote ?? '–' },
+    { k: 'modelo', t: 'Veículo', f: l => `<a href="/lotes/${l.ln}">${esc(l.modelo)}</a> <small>${l.ano || ''}</small>` },
+    { k: 'cat', t: 'Condição' }, { k: 'dano', t: 'Monta' }, { k: 'fipe', t: 'FIPE', dir: 1, f: l => brl(l.fipe) },
+    { k: 'final', t: 'Arremate', dir: 1, f: l => l.final ? brl(l.final) : l.ultimo ? `<small>últ. ${brl(l.ultimo)}</small>` : '–' },
+    { k: 'pct', t: '% FIPE', dir: 1, f: l => pct(l.pct, 1) }, { k: 'situ', t: 'Situação', f: l => `<span class="${cor(l.situ)}">${l.situ}</span>` }],
+    [...v], 'lotes');
+}
+
+// ---------- tabela dinâmica ----------
+let PIVO = null;
+function pivo(v) {
+  const { lin, col, met } = estado.pv, [, fn, tipo] = METRICAS[met];
+  const ls = Object.entries(grupo(v, lin)).sort((a, b) => b[1].length - a[1].length).slice(0, 60);
+  const cs = col ? Object.entries(grupo(v, col)).sort((a, b) => b[1].length - a[1].length).slice(0, 14).map(x => x[0]) : [];
+  if (lin === 'data') ls.sort((a, b) => a[0] < b[0] ? -1 : 1);
+  const valores = ls.map(([n, g]) => ({ n, cel: cs.map(c => { const s = g.filter(r => String(r[col]) === c); return s.length ? fn(s) : null; }), tot: fn(g) }));
+  const todos = nums(valores.flatMap(l => cs.length ? l.cel : [l.tot])); const mn = Math.min(...todos), mx = Math.max(...todos);
+  const fundo = x => x == null || mx === mn ? '' : `background:rgba(51,140,237,${(.08 + .5 * (x - mn) / (mx - mn)).toFixed(2)})`;
+  let h = `<table class="mapa"><thead><tr><th>${DIMS[lin]}${col ? ' \\ ' + DIMS[col] : ''}</th>${cs.map(c => `<th>${esc(c)}</th>`).join('')}<th>Total</th></tr></thead><tbody>`;
+  valores.forEach(l => h += `<tr><td>${esc(lin === 'data' ? dataBR(l.n) + '/' + l.n.slice(0, 4) : l.n)}</td>${l.cel.map(x => `<td class="cel" style="${fundo(x)}">${x == null ? '<span class="apagado">·</span>' : fmt(x, tipo)}</td>`).join('')}<td class="cel" style="${cs.length ? '' : fundo(l.tot)}">${fmt(l.tot, tipo)}</td></tr>`);
+  h += `<tr><td><b>Total</b></td>${cs.map(c => `<td class="cel">${fmt(fn(v.filter(r => String(r[col]) === c)), tipo)}</td>`).join('')}<td class="cel"><b>${fmt(fn(v), tipo)}</b></td></tr>`;
+  document.getElementById('pivo').innerHTML = h + '</tbody></table>';
+  PIVO = { cab: [DIMS[lin], ...cs, 'Total'], linhas: valores.map(l => [l.n, ...l.cel, l.tot]) };
+}
+
+// ---------- exportar ----------
+function csv(nome, cab, linhas) {
+  const s = v => { v = v == null ? '' : String(v); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const txt = '﻿' + [cab, ...linhas].map(l => l.map(s).join(';')).join('\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], {type: 'text/csv;charset=utf-8'})); a.download = nome; a.click();
+}
+document.getElementById('exportar').onclick = () => {
+  const cols = ['ln', 'data', 'lote', 'tipo', 'marca', 'modelo', 'versao', 'ano', 'cat', 'dano', 'cond', 'doc', 'comb', 'comit', 'local', 'chave', 'fipe', 'lance', 'final', 'ultimo', 'pct', 'situ'];
+  csv('arremate-lotes.csv', cols, filtrar().map(r => cols.map(c => c === 'pct' && r.pct != null ? (r.pct * 100).toFixed(1).replace('.', ',') : typeof r[c] === 'number' ? String(r[c]).replace('.', ',') : r[c])));
+};
+document.getElementById('pv-csv').onclick = () => PIVO && csv('arremate-tabela-dinamica.csv', PIVO.cab, PIVO.linhas.map(l => l.map(x => typeof x === 'number' ? String(+x.toFixed(4)).replace('.', ',') : x)));
+
+// ---------- ciclo ----------
+function atualizar(soTabelas) {
+  const v = filtrar();
+  try { localStorage.setItem('arremate-analise', JSON.stringify({ sel: estado.sel, faixa: estado.faixa, cmp: estado.cmp, pv: estado.pv })); } catch (e) {}
+  if (!soTabelas) { chips(); kpis(v); insights(v); desenhar(v); comparar(v); mapa(v); pivo(v); }
+  modelos(v); lotes(v);
+}
+})();
+</script>
+{% endblock %}

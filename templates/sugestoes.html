@@ -40,6 +40,7 @@
     </div>
     <div class="tile-stats">
       <span class="st">FIPE {{ l.valor_ref|brl100 }}</span>
+      {% if it.tip.base == 'modelo' %}<span class="st" title="Previsão do modelo de quanto o lote vai sair">{{ icone('modelo') }}Prevê {{ it.tip.previsto|brl100 }}</span>{% endif %}
       <span class="st">Agora {{ l.lance_atual|brl100 if l.lance_atual else 'sem lance' }}</span>
     </div>
   </a>
@@ -48,5 +49,5 @@
 {% endfor %}
 {% if ns.data %}</div>{% endif %}
 
-<p class="rodape">"Dê até" é o maior lance que ainda deixa sua margem, descontando comissão, taxas, manutenção, reserva para imprevistos e revenda abaixo da FIPE. Verde: o lance de agora está abaixo disso. Abra o lote para ver a conta completa.</p>
+<p class="rodape">"Dê até" é o maior lance que ainda deixa sua margem, descontando comissão, taxas, manutenção, reserva para imprevistos e revenda abaixo da FIPE. Verde: o preço esperado está abaixo disso. Com o modelo treinado (aba Previsão), o preço esperado vem dele; sem modelo, da média do histórico. Abra o lote para ver a conta completa.</p>
 {% endblock %}

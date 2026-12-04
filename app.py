@@ -5,6 +5,7 @@ from flask import Flask, jsonify, redirect, render_template, request, url_for
 
 import fipe
 import mercado
+import modelo
 from config import carregar
 from calc import CATEGORIAS, analisar, brl, padroes, parse_br
 from db import conectar, iniciar
@@ -24,6 +25,9 @@ def nome_bonito(t):
 
 
 app.jinja_env.filters["nome"] = nome_bonito
+app.jinja_env.filters["pct"] = lambda v, casas=0: "-" if v is None else f"{v * 100:.{casas}f}%".replace(".", ",")
+app.jinja_env.filters["data_br"] = lambda v: f"{v[8:10]}/{v[5:7]}/{v[:4]}" if v and len(v) >= 10 else (v or "-")
+app.jinja_env.filters["int_br"] = lambda v: "-" if v is None else f"{v:,.0f}".replace(",", ".")
 app.jinja_env.filters["brl100"] = lambda v: brl(round(v / 100) * 100) if v else brl(v)
 
 CAMPOS_CALC = ["fipe", "revenda", "fator", "lance", "comissao_pct", "taxas", "debitos", "manutencao",
@@ -56,7 +60,20 @@ def painel():
         "vendidas": len(vendidas),
         "margem": (sum(m["lucro"] for m in vendidas) / (sum(m["custo"] for m in vendidas) or 1)) if vendidas else 0,
     }
-    return render_template("painel.html", estoque=estoque, vendidas=vendidas, t=totais)
+    with conectar() as con:
+        prox = con.execute("""SELECT data_leilao, COUNT(*), SUM(tipo_veiculo='Motos') FROM lotes_leilao
+                              WHERE data_leilao>=? AND valor_final IS NULL GROUP BY 1 ORDER BY 1 LIMIT 3""",
+                           (hoje(),)).fetchall()
+        desde = date.fromordinal(date.today().toordinal() - 30).isoformat()
+        merc = con.execute("""SELECT COUNT(*), SUM(vendido=1), SUM(vendido=0) FROM lotes_leilao
+                              WHERE data_leilao>=? AND data_leilao<=?""", (desde, hoje())).fetchone()
+        pcts = sorted(r[0] for r in con.execute("""SELECT valor_final/valor_ref FROM lotes_leilao WHERE vendido=1
+                      AND valor_ref>0 AND data_leilao>=? AND valor_final/valor_ref BETWEEN 0.03 AND 1.2""", (desde,)))
+    mercado30 = {"lotes": merc[0] or 0, "vendidos": merc[1] or 0,
+                 "taxa": (merc[1] or 0) / ((merc[1] or 0) + (merc[2] or 0)) if (merc[1] or merc[2]) else None,
+                 "mediana": pcts[len(pcts) // 2] if pcts else None}
+    return render_template("painel.html", estoque=estoque, vendidas=vendidas, t=totais,
+                           proximos=prox, m30=mercado30, met=modelo.metricas())
 
 
 @app.route("/calculadora", methods=["GET", "POST"])
@@ -241,7 +258,7 @@ def categoria_lote(l):
 def pct_tipico(con, l):
     """Quanto (% da referencia) essa moto costuma sair no leilao, pelo historico."""
     q = """SELECT AVG(valor_final / valor_ref), COUNT(*) FROM lotes_leilao
-           WHERE valor_final > 0 AND valor_ref > 0 AND {}"""
+           WHERE vendido = 1 AND valor_final > 0 AND valor_ref > 0 AND {}"""
     for filtro, args, nome in (("marca=? AND modelo=?", (l["marca"], l["modelo"]), "mesmo modelo"),
                                ("categoria=?", (l["categoria"],), "mesma categoria")):
         pct, n = con.execute(q.format(filtro), args).fetchone()
@@ -250,9 +267,15 @@ def pct_tipico(con, l):
     return None, 0, None
 
 
-def analisar_lote(con, l, cfg):
+def analisar_lote(con, l, cfg, pred=None):
+    """pred: (pct, pct20, pct80) do modelo para este lote, se houver modelo treinado."""
     fora = "VIT" not in (l["local_fisico"] or "").upper()
-    pct, n, base = pct_tipico(con, l)
+    faixa = None
+    if pred:
+        pct, n, base = pred[0], None, "modelo"
+        faixa = ((l["valor_ref"] or 0) * pred[1], (l["valor_ref"] or 0) * pred[2])
+    else:
+        pct, n, base = pct_tipico(con, l)
     previsto = max((l["valor_ref"] or 0) * pct, l["lance_atual"] or 0) if pct else None
     cat = categoria_lote(l)
     mkt = mercado.preco(con, l["marca"], l["modelo"], l["ano"])
@@ -262,7 +285,8 @@ def analisar_lote(con, l, cfg):
          "lance": previsto or l["lance_atual"] or 0,
          "taxas": cfg["taxas_padrao"], "documentacao": cfg["documentacao_padrao"],
          "frete": cfg["frete_outro_patio"] if fora else cfg["frete_local"]}
-    return d, analisar(d, cfg), fora, {"previsto": previsto, "n": n, "base": base, "mkt": mkt}
+    return d, analisar(d, cfg), fora, {"previsto": previsto, "n": n, "base": base, "mkt": mkt,
+                                       "faixa": faixa, "pct": pct}
 
 
 @app.route("/sugestoes")
@@ -274,12 +298,14 @@ def sugestoes():
                     AND tipo_veiculo IS NOT NULL GROUP BY tipo_veiculo
                     ORDER BY tipo_veiculo<>'Motos', COUNT(*) DESC""", (hoje(),))]
         filtro, args = ("", (hoje(),)) if tipo == "todos" else (" AND tipo_veiculo=?", (hoje(), tipo))
-        lotes = con.execute("SELECT * FROM lotes_leilao WHERE data_leilao>=?" + filtro + " ORDER BY data_leilao, ln",
+        lotes = con.execute("SELECT * FROM lotes_leilao WHERE data_leilao>=? AND valor_final IS NULL" + filtro
+                            + " ORDER BY data_leilao, ln",
                             args).fetchall()
         ult = con.execute("SELECT MAX(atualizado_em) FROM lotes_leilao").fetchone()[0]
         itens = []
+        preds = modelo.prever(lotes)
         for l in lotes:
-            d, r, fora, tip = analisar_lote(con, l, cfg)
+            d, r, fora, tip = analisar_lote(con, l, cfg, preds.get(l["ln"]))
             itens.append({"l": l, "d": d, "r": r, "fora": fora, "tip": tip,
                           "folga": r["lance_max"] - (tip["previsto"] or l["lance_atual"] or 0)})
     itens.sort(key=lambda x: (x["l"]["data_leilao"], -x["folga"]))
@@ -349,7 +375,7 @@ def ficha_lote(ln):
             return redirect(url_for("sugestoes"))
         fotos = con.execute("SELECT * FROM fotos WHERE ln=? ORDER BY seq", (ln,)).fetchall()
         lances = con.execute("SELECT ts, lance FROM lances_hist WHERE ln=? ORDER BY ts", (ln,)).fetchall()
-        d, r, fora, tip = analisar_lote(con, l, carregar())
+        d, r, fora, tip = analisar_lote(con, l, carregar(), modelo.prever([l]).get(l["ln"]))
     campos = []
     for k, nome in CAMPOS_FICHA:
         v = l[k]
@@ -386,7 +412,7 @@ def historico():
                                ORDER BY data_leilao DESC, ln""").fetchall()
         resumo = con.execute("""SELECT marca || ' ' || modelo AS moto, COUNT(*) n,
                                   AVG(valor_final) media, AVG(valor_final / NULLIF(valor_ref,0)) pct
-                                FROM lotes_leilao WHERE valor_final > 0
+                                FROM lotes_leilao WHERE vendido = 1 AND valor_final > 0
                                 GROUP BY moto ORDER BY n DESC""").fetchall()
     return render_template("historico.html", lotes=lotes, resumo=resumo)
 
@@ -409,6 +435,92 @@ def lote_link():
          "descricao": f"{det.get('mkn','')} {det.get('version') or det.get('lm','')}".strip(),
          "ano": det.get("lcy", ""), "lote": ln, "categoria": categoria_lote(l)}
     return redirect(url_for("calculadora", **q))
+
+
+# ---------------- Analise ----------------
+def _norm_txt(v):
+    """'MÉDIA MONTA' / 'Média Monta' -> 'Média monta' (agrupa variacoes de caixa)."""
+    if not v:
+        return "Não informado"
+    s = " ".join(str(v).split()).lower()
+    return s[:1].upper() + s[1:]
+
+
+@app.route("/analise")
+def analise():
+    return render_template("analise.html")
+
+
+@app.route("/api/analise")
+def api_analise():
+    """Todos os lotes do banco, limpos, para a analise no navegador."""
+    with conectar() as con:
+        rows = con.execute("""SELECT ln, data_leilao, tipo_veiculo, marca, modelo, versao, ano, categoria, dano,
+                                     condicao, combustivel, tipo_documento, comitente, local_fisico, chave,
+                                     valor_ref, valor_final, vendido, lance_atual, lote_no_leilao, foto
+                              FROM lotes_leilao""").fetchall()
+    ano_atual = date.today().year
+    out = []
+    for r in rows:
+        ref, fin = r["valor_ref"] or 0, r["valor_final"]
+        vend = r["vendido"]
+        pct = fin / ref if (vend == 1 and fin and ref) else None
+        if pct is not None and not (0.03 < pct < 1.2):
+            pct = None  # valor claramente errado
+        try:
+            ano = int(r["ano"])
+        except (TypeError, ValueError):
+            ano = None
+        situ = "Vendido" if vend == 1 else "Não vendido" if vend == 0 else (
+            "Aguardando" if (r["data_leilao"] or "") >= hoje() else "Sem resultado")
+        out.append({
+            "ln": r["ln"], "data": r["data_leilao"], "tipo": r["tipo_veiculo"] or "Sem tipo",
+            "marca": nome_bonito(r["marca"]) or "Sem marca",
+            "modelo": nome_bonito(f"{r['marca'] or ''} {r['modelo'] or ''}") or "Sem modelo",
+            "versao": r["versao"] or "", "ano": ano, "idade": (ano_atual - ano) if ano else None,
+            "cat": _norm_txt(r["categoria"]), "dano": _norm_txt(r["dano"]), "cond": _norm_txt(r["condicao"]),
+            "comb": _norm_txt(r["combustivel"]), "doc": _norm_txt(r["tipo_documento"]),
+            "comit": nome_bonito(r["comitente"]) or "Não informado",
+            "local": "Vitória de Santo Antão" if "VIT" in (r["local_fisico"] or "").upper() else (
+                nome_bonito(r["local_fisico"]) or "Não informado"),
+            "chave": r["chave"] or "Não informado", "fipe": ref or None, "final": fin if vend == 1 else None,
+            "ultimo": fin if vend == 0 else None, "lance": r["lance_atual"] or None, "situ": situ, "pct": pct,
+            "lote": r["lote_no_leilao"], "foto": r["foto"],
+        })
+    return jsonify(out)
+
+
+# ---------------- Modelo de previsao ----------------
+@app.route("/modelo")
+def pagina_modelo():
+    pront = modelo.prontidao()
+    met = modelo.metricas()
+    exemplos = []
+    if met and modelo.disponivel():
+        with conectar() as con:
+            prox = con.execute("""SELECT * FROM lotes_leilao WHERE data_leilao>=? AND valor_ref>0
+                                  AND valor_final IS NULL
+                                  ORDER BY data_leilao, lote_no_leilao LIMIT 150""", (hoje(),)).fetchall()
+        preds = modelo.prever(prox)
+        for l in prox:
+            p = preds.get(l["ln"])
+            if p:
+                exemplos.append({"l": l, "pct": p[0], "valor": p[0] * l["valor_ref"],
+                                 "lo": p[1] * l["valor_ref"], "hi": p[2] * l["valor_ref"]})
+    return render_template("modelo.html", p=pront, met=met, ok=modelo.disponivel(), exemplos=exemplos,
+                           metas={"minima": modelo.META_MINIMA, "boa": modelo.META_BOA,
+                                  "segmento": modelo.META_SEGMENTO}, erro=request.args.get("erro"))
+
+
+@app.route("/modelo/treinar", methods=["POST"])
+def modelo_treinar():
+    if not modelo.disponivel():
+        return redirect(url_for("pagina_modelo", erro="Falta instalar o scikit-learn. Feche e abra o iniciar.bat."))
+    try:
+        modelo.treinar()
+    except Exception as e:  # dados insuficientes etc.
+        return redirect(url_for("pagina_modelo", erro=str(e)))
+    return redirect(url_for("pagina_modelo"))
 
 
 # ---- FIPE (o navegador pede, o servidor busca e guarda em cache) ----

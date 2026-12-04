@@ -19,3 +19,7 @@ Precisa do Python 3.10+ (python.org, marque "Add to PATH").
 Painel · Sugestões (lotes + lance máximo) · Calculadora · Histórico (valores de arremate)
 
 Dados em `leilao.db` (fora do git).
+
+## Análise e Previsão
+- **Análise**: todos os lotes do banco com filtros por tudo (tipo, marca, modelo, condição, monta, comitente, período, FIPE...), gráficos, mapa condição × monta, ranking de modelos, tabela dinâmica e exportação CSV.
+- **Previsão**: treina um modelo (gradient boosting, scikit-learn) que prevê o arremate em % da FIPE. Mostra se já há dados suficientes, o ritmo de entrada e quando cada meta é atingida. As previsões aparecem nas Sugestões e na ficha de cada lote. O modelo fica em `modelo/` (fora do git).

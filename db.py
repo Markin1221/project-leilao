@@ -87,3 +87,6 @@ def iniciar():
         for col, tipo in COLUNAS_EXTRAS:
             if col not in existentes:
                 con.execute(f"ALTER TABLE lotes_leilao ADD COLUMN {col} {tipo}")
+        # lotes gravados antes de salvar o tipo: o robo so pegava motos nessa epoca
+        con.execute("""UPDATE lotes_leilao SET tipo_veiculo='Motos'
+                       WHERE tipo_veiculo IS NULL AND data_leilao <= '2026-11-06'""")

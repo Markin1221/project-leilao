@@ -1,27 +1,26 @@
 {% extends "base.html" %}
 {% block titulo %}Histórico{% endblock %}
 {% block conteudo %}
-<h1>Quanto as motos saíram</h1>
-<p class="sub">Gravado pelo robô nas quintas (<code>ao_vivo.bat</code>).</p>
-
+<div class="cabeca cabeca-acao">
+  <div><h1>Histórico de arremates</h1><p class="sub">Por quanto cada modelo saiu. Para cruzar com filtros, use a <a href="{{ url_for('analise') }}">Análise</a>.</p></div>
+</div>
 {% if resumo %}
-<h2>Média por moto</h2>
-<table>
-  <tr><th>Moto</th><th class="dir">Leilões</th><th class="dir">Média arremate</th><th class="dir">% da ref.</th></tr>
-  {% for r in resumo %}
-  <tr><td>{{ r.moto }}</td><td class="dir">{{ r.n }}</td><td class="dir">{{ r.media|brl }}</td><td class="dir">{{ '%.0f'|format((r.pct or 0)*100) }}%</td></tr>
-  {% endfor %}
-</table>
+<h2>Média por modelo</h2>
+<div class="tabela-rolagem"><table>
+  <thead><tr><th>Modelo</th><th class="dir">Vendidos</th><th class="dir">Arremate médio</th><th class="dir">% da FIPE</th></tr></thead>
+  <tbody>{% for r in resumo %}<tr><td>{{ r.moto|nome }}</td><td class="dir">{{ r.n }}</td><td class="dir">{{ r.media|brl100 }}</td><td class="dir">{{ '%.0f'|format((r.pct or 0)*100) }}%</td></tr>{% endfor %}</tbody>
+</table></div>
 {% endif %}
-
 <h2>Lotes</h2>
-<table>
-  <tr><th>Data</th><th>Moto</th><th class="dir">Ref.</th><th class="dir">Final</th><th>Status</th></tr>
+<div class="tabela-rolagem"><table>
+  <thead><tr><th>Data</th><th>Veículo</th><th class="dir">FIPE</th><th class="dir">Final</th><th>Resultado</th></tr></thead>
+  <tbody>
   {% for l in lotes %}
-  <tr><td>{{ l.data_leilao }}</td><td>{{ l.descricao }} <small>{{ l.ln }}</small></td>
-    <td class="dir">{{ l.valor_ref|brl }}</td><td class="dir">{{ l.valor_final|brl }}</td><td><small>{{ l.status_final }}</small></td></tr>
+  <tr><td>{{ l.data_leilao|data_br }}</td><td><a href="{{ url_for('ficha_lote', ln=l.ln) }}">{{ l.descricao|nome }}</a></td>
+    <td class="dir">{{ l.valor_ref|brl100 }}</td><td class="dir">{{ l.valor_final|brl100 }}</td><td><small class="{{ 'pos' if l.vendido else 'apagado' }}">{{ (l.status_final or '').split(' (')[0] }}</small></td></tr>
   {% else %}
-  <tr><td colspan="5" class="vazio">Ainda sem resultados. O primeiro sai na próxima quinta.</td></tr>
+  <tr><td colspan="5" class="apagado">Ainda sem resultados.</td></tr>
   {% endfor %}
-</table>
+  </tbody>
+</table></div>
 {% endblock %}

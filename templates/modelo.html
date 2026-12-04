@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icone %}
+{% block titulo %}Previsão de preço{% endblock %}
+{% block conteudo %}
+<div class="cabeca cabeca-acao">
+  <div>
+    <h1>Previsão de preço</h1>
+    <p class="sub">Um modelo que aprende com os lotes já vendidos e estima por quanto cada lote vai sair, em % da FIPE. Quanto mais leilões gravados, melhor ele fica.</p>
+  </div>
+  <form method="post" action="{{ url_for('modelo_treinar') }}" onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').innerHTML='<span class=spin></span>Treinando… (até 1 min)'">
+    <button {% if not ok %}disabled{% endif %}>{{ icone('modelo') }}{{ 'Treinar de novo' if met else 'Treinar o modelo' }}</button>
+  </form>
+</div>
+
+{% if erro %}<p class="aviso">{{ icone('alerta') }}{{ erro }}</p>{% endif %}
+{% if not ok %}<p class="aviso">{{ icone('alerta') }}As bibliotecas de previsão ainda não estão instaladas. Feche e abra o <code>iniciar.bat</code>: ele instala sozinho na primeira vez.</p>{% endif %}
+
+{# ------------------ dados suficientes? ------------------ #}
+<h2>Tem dados suficientes?</h2>
+<div class="dois">
+  <div class="painel">
+    <div class="painel-cab"><div><h3>Vendidos com preço no banco</h3><p>É com isso que o modelo aprende.</p></div>
+      {% if p.minima.pronto %}<span class="selo ok">{{ icone('ok') }}Já dá para treinar</span>{% else %}<span class="selo esp">Ainda não</span>{% endif %}</div>
+    <span class="grande-num">{{ p.total|int_br }}</span>
+    <div class="progresso" role="progressbar" aria-valuemin="0" aria-valuemax="{{ metas.boa }}" aria-valuenow="{{ p.total }}"><i style="width:{{ [p.total / metas.boa * 100, 100]|min }}%"></i></div>
+    <p class="nota">Meta mínima {{ metas.minima }} · meta boa {{ metas.boa|int_br }}</p>
+  </div>
+  <div class="painel">
+    <div class="painel-cab"><div><h3>Ritmo de entrada</h3><p>Últimos 28 dias, leilões com 20 lotes ou mais.</p></div></div>
+    <dl class="conta" style="border:0;padding:0;background:none">
+      <div><dt>Vendidos por dia</dt><dd>{{ p.por_dia }}</dd></div>
+      <div><dt>Vendidos por leilão</dt><dd>{{ p.por_leilao }}</dd></div>
+      <div><dt>Leilões por semana</dt><dd>{{ p.leiloes_semana }}</dd></div>
+      <div><dt>Leilões no período</dt><dd>{{ p.leiloes_28 }} ({{ p.vendidos_28 }} vendidos)</dd></div>
+    </dl>
+  </div>
+</div>
+
+<div class="tres" style="margin-top:14px">
+  {% for chave, titulo, texto in [('minima', 'Primeiro modelo útil', 'Já erra menos que a média por categoria.'), ('boa', 'Modelo maduro', 'Estável, com motos, SUVs e picapes bem representados.')] %}
+  {% set pj = p[chave] %}
+  <div class="painel marco">
+    <div style="grid-column:1/-1;display:flex;justify-content:space-between;align-items:center"><h3>{{ titulo }} · {{ pj.meta|int_br }} vendidos</h3>
+      {% if pj.pronto %}<span class="selo ok">{{ icone('ok') }}Atingido</span>{% endif %}</div>
+    <p class="nota" style="grid-column:1/-1;margin:0 0 6px">{{ texto }}</p>
+    {% if pj.pronto %}
+      <span style="grid-column:1/-1" class="pos">Você já tem {{ p.total|int_br }}. Pode treinar agora.</span>
+    {% elif pj.dias %}
+      <small>Faltam</small><b class="num">{{ pj.falta|int_br }} vendidos</b>
+      <small>Em dias</small><b class="num">{{ pj.dias }} dias</b>
+      <small>Data prevista</small><b class="num">{{ pj.data|data_br }}</b>
+      <small>Em leilões</small><b class="num">~{{ pj.leiloes }} leilões</b>
+    {% else %}
+      <span style="grid-column:1/-1" class="apagado">Sem leilões gravados nos últimos 28 dias para calcular o ritmo.</span>
+    {% endif %}
+  </div>
+  {% endfor %}
+  <div class="painel">
+    <h3>Próximos leilões no banco</h3>
+    <dl class="conta" style="border:0;padding:0;background:none;margin-top:8px">
+      {% for x in p.proximos[:5] %}<div><dt>{{ x.data|data_br }}</dt><dd>{{ x.lotes }} lotes</dd></div>{% else %}<div><dt>Nenhum ainda</dt><dd>-</dd></div>{% endfor %}
+    </dl>
+    <p class="nota" style="margin-top:8px">Um leilão grande pode adiantar bem as datas.</p>
+  </div>
+</div>
+
+<h2>Modelo só de um tipo ({{ metas.segmento }} vendidos)</h2>
+<div class="tabela-rolagem">
+<table>
+  <thead><tr><th>Tipo</th><th class="dir">Vendidos</th><th class="dir">Por leilão</th><th class="dir">Faltam</th><th class="dir">Dias</th><th class="dir">Data</th><th class="dir">Leilões</th></tr></thead>
+  <tbody>
+  {% for t in p.tipos %}
+  <tr><td>{{ t.tipo }}</td><td class="dir">{{ t.n }}</td><td class="dir">{{ t.por_leilao }}</td>
+    {% if t.proj.pronto %}<td class="dir pos" colspan="4">Já tem o suficiente</td>
+    {% elif t.proj.dias and t.proj.dias > 365 %}<td class="dir">{{ t.proj.falta }}</td><td class="dir apagado" colspan="3">Mais de 1 ano no ritmo atual</td>
+    {% elif t.proj.dias %}<td class="dir">{{ t.proj.falta }}</td><td class="dir">{{ t.proj.dias }}</td><td class="dir">{{ t.proj.data|data_br }}</td><td class="dir">~{{ t.proj.leiloes }}</td>
+    {% else %}<td class="dir apagado" colspan="4">Sem ritmo recente</td>{% endif %}</tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="rodape">O modelo geral já usa o tipo como variável, então funciona para todos os tipos. Um modelo separado só compensa quando o tipo tem bastante histórico.</p>
+
+{# ------------------ desempenho ------------------ #}
+{% if met %}
+<h2>Como o modelo está indo</h2>
+<p class="sub" style="margin-top:-6px;margin-bottom:14px">Treinado em {{ met.treinado_em[:10]|data_br }} às {{ met.treinado_em[11:16] }} com {{ met.n|int_br }} vendidos. Medido em validação cruzada: o modelo é testado em lotes que ele não viu.</p>
+<div class="kpis">
+  <div class="kpi"><small>Erro médio do modelo</small><b>{{ (met.mae_pct * 100)|round(1) }} pts</b><span>de % da FIPE</span></div>
+  <div class="kpi"><small>Chutando pela categoria</small><b>{{ (met.base_categoria * 100)|round(1) }} pts</b><span>média de cada condição</span></div>
+  <div class="kpi"><small>Ganho sobre o chute</small><b class="pos">{{ ((1 - met.mae_pct / met.base_categoria) * 100)|round|int }}%</b><span>menos erro</span></div>
+  <div class="kpi"><small>Erro típico em reais</small><b>{{ met.erro_mediano_r|brl }}</b><span>{{ met.erro_rel_mediano|pct }} do arremate</span></div>
+  <div class="kpi"><small>Faixa prevista acerta</small><b>{{ met.cobertura_faixa|pct }}</b><span>das vezes</span></div>
+</div>
+
+<div class="dois">
+  <div class="painel">
+    <div class="painel-cab"><div><h3>Curva de aprendizado</h3><p>Erro conforme o número de vendidos usados no treino. Achatando = mais dados ajudam pouco.</p></div></div>
+    <div class="grafico"><canvas id="g-curva" role="img" aria-label="Curva de aprendizado"></canvas></div>
+  </div>
+  <div class="painel">
+    <div class="painel-cab"><div><h3>O que mais pesa no preço</h3><p>Quanto o erro piora quando a variável é embaralhada.</p></div></div>
+    {% set mx = met.importancias[0].valor if met.importancias and met.importancias[0].valor > 0 else 1 %}
+    {% for i in met.importancias %}
+    <div class="barra-imp"><span>{{ i.var }}</span><i style="width:{{ [i.valor / mx * 100, 1]|max }}%"></i><span>{{ (i.valor * 100)|round(1) }}</span></div>
+    {% endfor %}
+  </div>
+</div>
+
+<h2>Erro por tipo</h2>
+<div class="tabela-rolagem"><table>
+  <thead><tr><th>Tipo</th><th class="dir">Vendidos no treino</th><th class="dir">Erro médio (pts de % FIPE)</th></tr></thead>
+  <tbody>{% for s in met.segmentos %}<tr><td>{{ s.tipo }}</td><td class="dir">{{ s.n }}</td><td class="dir">{{ (s.mae * 100)|round(1) }}</td></tr>{% endfor %}</tbody>
+</table></div>
+
+{% if exemplos %}
+<h2>Previsões para os próximos leilões</h2>
+<p class="sub" style="margin-top:-6px;margin-bottom:12px">Lotes ainda sem resultado (até 150). As mesmas previsões aparecem nas Sugestões e na ficha de cada lote.</p>
+<div class="tabela-rolagem"><table>
+  <thead><tr><th>Leilão</th><th>Lote</th><th>Veículo</th><th>Condição</th><th class="dir">FIPE</th><th class="dir">Previsão</th><th class="dir">Faixa provável</th><th class="dir">% FIPE</th></tr></thead>
+  <tbody>
+  {% for e in exemplos %}{% set l = e.l %}
+  <tr><td>{{ l.data_leilao|data_br }}</td><td>{{ l.lote_no_leilao or '-' }}</td>
+    <td><a href="{{ url_for('ficha_lote', ln=l.ln) }}">{{ l.descricao|nome }}</a></td><td><small>{{ (l.categoria or '')|capitalize }}, {{ (l.dano or '')|lower }}</small></td>
+    <td class="dir">{{ l.valor_ref|brl100 }}</td><td class="dir"><b>{{ e.valor|brl100 }}</b></td>
+    <td class="dir"><small>{{ e.lo|brl100 }} a {{ e.hi|brl100 }}</small></td><td class="dir">{{ e.pct|pct }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endif %}
+{% else %}
+<div class="vazio" style="margin-top:20px">{{ icone('modelo', 'ic grande') }}<p>Nenhum modelo treinado ainda.</p><p class="nota">Clique em "Treinar o modelo". Leva menos de um minuto.</p></div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if met %}
+<script src="{{ url_for("static", filename="vendor/chart.umd.min.js") }}"></script>
+<script>
+const curva = {{ met.curva|tojson }};
+Chart.defaults.color = '#9AA8C2'; Chart.defaults.font.family = '"Fira Sans", system-ui, sans-serif';
+new Chart(document.getElementById('g-curva'), { type: 'line',
+  data: { labels: curva.map(c => c.n), datasets: [{ label: 'Erro médio', data: curva.map(c => c.mae * 100), borderColor: '#338ced', backgroundColor: '#338ced',
+    borderWidth: 2, pointRadius: 4, pointBorderColor: '#111A2E', pointBorderWidth: 2, tension: .3 }] },
+  options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { title: c => c[0].label + ' vendidos no treino', label: c => c.raw.toFixed(1) + ' pts de erro' } } },
+    scales: { x: { title: { display: true, text: 'Vendidos usados no treino' }, grid: { display: false } },
+      y: { title: { display: true, text: 'Erro (pts de % FIPE)' }, grid: { color: '#1E2A44' }, border: { display: false } } } } });
+</script>
+{% endif %}
+{% endblock %}
