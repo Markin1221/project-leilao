@@ -307,6 +307,66 @@ def alertar(cfg):
 
 
 # ---------------- comandos ----------------
+# ---------------- favoritos ----------------
+def verificar_favoritos(page):
+    """Para cada favorito: entrou em algum leilao (de qualquer patio)? Se sim, avisa na Central uma vez por leilao."""
+    import central
+    cfg = carregar()
+    with conectar() as con:
+        favs = con.execute("SELECT * FROM favoritos").fetchall()
+    if not favs:
+        return
+    log(f"Conferindo {len(favs)} favorito(s)…")
+    hoje = date.today().isoformat()
+    for f in favs:
+        ln = f["ln"]
+        time.sleep(0.8)
+        try:
+            det = detalhe(page, ln)
+        except Exception as e:
+            log(f"  favorito {ln}: erro {e}")
+            continue
+        agora = datetime.now().isoformat(timespec="seconds")
+        if not det.get("ln"):
+            with conectar() as con:
+                con.execute("UPDATE favoritos SET situacao=?, ultima_verificacao=? WHERE ln=?",
+                            ("Fora da Copart (vendido ou retirado)", agora, ln))
+            continue
+        data = datetime.fromtimestamp(det["ad"] / 1000) if det.get("ad") else None
+        with conectar() as con:
+            salvar_lote(con, lista_de_detalhe(det), data.date().isoformat() if data else hoje, None, det)
+        nome = f"{det.get('lcy') or ''} {det.get('mkn') or ''} {det.get('version') or det.get('lm') or ''}".strip()
+        link = f"{SITE}lot/{ln}"
+        aviso, prioridade, situacao = None, "high", "Sem leilão marcado"
+        if det.get("lotSoldFlag"):
+            situacao = f"Vendido por R$ {det.get('currBid') or 0:,.0f}".replace(",", ".")
+            if not f["avisou_venda"]:
+                aviso, prioridade = f"⭐ *Favorito vendido*\n{nome}\nSaiu por *R$ {det.get('currBid') or 0:,.0f}*".replace(",", "."), "normal"
+        elif data and data.date().isoformat() >= hoje:
+            dia = data.date().isoformat()
+            situacao = f"Em leilão em {data:%d/%m} às {data:%H:%M} ({det.get('yn') or '-'})"
+            if f["ultimo_leilao"] != dia:
+                fipe = f"R$ {det.get('la') or 0:,.0f}".replace(",", ".")
+                lance = f"R$ {det.get('currBid') or 0:,.0f}".replace(",", ".")
+                aviso = (f"⭐ *Favorito entrou em leilão*\n{nome}\n"
+                         f"📅 {data:%d/%m} às {data:%H:%M} · leilão {det.get('yn') or '-'}\n"
+                         f"📍 Guardado em {det.get('pyn') or det.get('yn') or '-'}\n"
+                         f"FIPE {fipe} · lance atual {lance}")
+        if aviso:
+            try:
+                central.notificar(aviso, [[("Abrir na Copart", link)]], prioridade, cfg, payload={"lote": ln})
+                with conectar() as con:
+                    if det.get("lotSoldFlag"):
+                        con.execute("UPDATE favoritos SET avisou_venda=1 WHERE ln=?", (ln,))
+                    else:
+                        con.execute("UPDATE favoritos SET ultimo_leilao=? WHERE ln=?", (data.date().isoformat(), ln))
+                log(f"  favorito {ln}: avisado ({situacao})")
+            except Exception as e:
+                log(f"  favorito {ln}: não consegui avisar na Central: {e}")
+        with conectar() as con:
+            con.execute("UPDATE favoritos SET situacao=?, ultima_verificacao=? WHERE ln=?", (situacao, agora, ln))
+
+
 def atualizar():
     cfg = carregar()
     iniciar()
@@ -360,6 +420,10 @@ def atualizar():
             log(f"Pesquisando preço de mercado de {len(motos)} modelo(s)…")
             import mercado
             mercado.atualizar_precos(page, [tuple(m) for m in motos], log=log)
+        try:
+            verificar_favoritos(page)
+        except Exception as e:
+            log(f"Erro ao conferir favoritos: {e}")
     alertar(cfg)
     log("Pronto.")
 
@@ -535,7 +599,7 @@ def trava(nome):
 
 def principal():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "atualizar"
-    if cmd in ("atualizar", "ao-vivo", "resultados"):
+    if cmd in ("atualizar", "ao-vivo", "resultados", "favoritos"):
         trava(cmd)
         nao_dormir(True)
     if cmd == "atualizar":
@@ -545,6 +609,10 @@ def principal():
     elif cmd == "resultados":
         iniciar()
         buscar_resultados()
+    elif cmd == "favoritos":
+        iniciar()
+        with navegador(perfil=PERFIL_ATUALIZAR) as page:
+            verificar_favoritos(page)
     elif cmd == "lote":
         mostrar_lote(sys.argv[2])
     elif cmd == "login":

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icone %}
+{% block titulo %}Favoritos{% endblock %}
+{% block conteudo %}
+<div class="cabeca cabeca-acao">
+  <div>
+    <h1>Favoritos</h1>
+    <p class="sub">Veículos que você quer acompanhar. Quando um deles entrar em leilão, em qualquer pátio da Copart, você recebe um aviso na Central. A conferência roda junto com a atualização diária das 20h.</p>
+  </div>
+  <form method="post" action="{{ url_for('favoritos_conferir') }}" onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').innerHTML='<span class=spin></span>Conferindo…'">
+    <button class="claro" {% if not favs %}disabled{% endif %}>{{ icone('sino') }}Conferir agora</button>
+  </form>
+</div>
+
+{% if msg %}<p class="nota pos">{{ icone('ok') }}{{ msg }}</p>{% endif %}
+{% if erro %}<p class="aviso">{{ icone('alerta') }}{{ erro }}</p>{% endif %}
+
+<form method="post" action="{{ url_for('favorito_adicionar') }}" class="colar" style="max-width:820px;margin-bottom:24px">
+  {{ icone('estrela') }}
+  <input name="l" placeholder="Cole o link ou o código do lote da Copart" aria-label="Link ou código do lote" required>
+  <input name="nota" placeholder="Nota (opcional)" aria-label="Nota" style="max-width:220px;border-left:1px solid var(--borda-2);padding-left:10px">
+  <button>Favoritar</button>
+</form>
+
+{% if favs %}
+<div class="tiles">
+{% for f in favs %}
+  <div class="tile fav">
+    <a class="tile-img" href="{{ url_for('ficha_lote', ln=f.ln) }}">
+      {% if f.foto %}<img src="{{ f.foto }}" alt="" loading="lazy">{% endif %}
+      <span class="chip-lote">{{ icone('estrela') }} {{ f.ln }}</span>
+    </a>
+    <a class="tile-nome" href="{{ url_for('ficha_lote', ln=f.ln) }}">{{ (f.descricao or ('Lote ' ~ f.ln))|nome }}</a>
+    <span class="tile-sub">{{ f.versao or '' }}{% if f.nota %} · {{ f.nota }}{% endif %}</span>
+    <div class="tile-stats" style="flex-direction:column;gap:4px">
+      <span class="st {{ 'pos' if f.situacao and f.situacao.startswith('Em leilão') else '' }}">{{ icone('relogio') }}{{ f.situacao or 'Ainda não conferido' }}</span>
+      <span class="st">FIPE {{ f.valor_ref|brl100 }}{% if f.lance_atual %} · lance {{ f.lance_atual|brl100 }}{% endif %}</span>
+      {% if f.local_fisico %}<span class="st">{{ icone('local') }}{{ f.local_fisico|nome }}</span>{% endif %}
+      <span class="st apagado"><small>Conferido {{ f.ultima_verificacao[8:10] ~ '/' ~ f.ultima_verificacao[5:7] ~ ' às ' ~ f.ultima_verificacao[11:16] if f.ultima_verificacao else 'nunca' }}</small></span>
+      <form method="post" action="{{ url_for('favorito_remover', ln=f.ln) }}" onsubmit="return confirm('Tirar dos favoritos?')">
+        <button class="x" type="submit">{{ icone('lixo') }} Tirar dos favoritos</button>
+      </form>
+    </div>
+  </div>
+{% endfor %}
+</div>
+{% else %}
+<div class="vazio">{{ icone('estrela', 'ic grande') }}<p>Nenhum favorito ainda.</p><p class="nota">Cole um link acima, ou abra a ficha de um veículo e clique em "Favoritar".</p></div>
+{% endif %}
+
+<h2>Notificações</h2>
+<div class="painel" style="max-width:820px">
+  <div class="painel-cab"><div><h3>Central de Notificações</h3><p>Endereço do seu servidor e o token do bot dos favoritos.</p></div>
+    {% if configurada %}<span class="selo ok">{{ icone('ok') }}Configurada</span>{% else %}<span class="selo esp">Falta configurar</span>{% endif %}</div>
+  <form method="post" action="{{ url_for('favoritos_central') }}" class="grade" style="margin-top:0">
+    <label class="largo">Endereço do servidor<input name="central_url" value="{{ cfg.central_url or '' }}" placeholder="https://sua-central.exemplo.com" inputmode="url"></label>
+    <label class="largo">Token do bot <small>{% if token_mascara %}(atual: {{ token_mascara }}; deixe vazio para manter){% endif %}</small>
+      <input name="central_token" type="password" autocomplete="off" placeholder="{{ 'Deixe vazio para manter o atual' if token_mascara else '123:AbCdEf…' }}"></label>
+    <div class="largo" style="display:flex;gap:8px;flex-wrap:wrap">
+      <button>Salvar</button>
+      <button class="claro" formaction="{{ url_for('favoritos_testar') }}" {% if not configurada %}disabled{% endif %}>{{ icone('sino') }}Enviar teste</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

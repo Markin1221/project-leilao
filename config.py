@@ -30,12 +30,21 @@ PADRAO = {
     "baixar_fotos": True,           # baixa as fotos (tamanho medio) pra pasta fotos/; False usa direto da Copart
     # carro: manutencao padrao = a da moto x este fator
     "manutencao_carro_x": 4,
+    "central_url": "",              # Central de Notificacoes: endereco do servidor (https://...)
+    "central_token": "",            # token do bot dos favoritos
     "telegram_token": "",
     "telegram_chat_id": "",
     "interesses": [
         {"tipo": "Motos", "modelo": "CG 160", "ano_min": 2020, "lance_ate": 12000},
     ],
 }
+
+
+def salvar(alteracoes):
+    """Grava chaves no config.json sem mexer no resto."""
+    dados = json.loads(ARQ.read_text(encoding="utf-8")) if ARQ.exists() else dict(PADRAO)
+    dados.update(alteracoes)
+    ARQ.write_text(json.dumps(dados, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def carregar():

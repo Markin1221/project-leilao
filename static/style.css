@@ -339,3 +339,10 @@ td form{margin:0}
 main{min-width:0}.area{min-width:0}.painel{min-width:0}
 @media (max-width:820px){.painel-cab{flex-wrap:wrap}.cabeca-acao>div:last-child{width:100%}}
 .grade{align-items:end}
+.tile.fav .tile-stats form{margin:2px 0 0}
+.tile.fav .tile-nome{color:var(--texto);text-decoration:none}
+.tile.fav .tile-nome:hover{color:var(--primaria-h)}
+.chip-lote .ic{width:12px;height:12px;vertical-align:-2px}
+.estrela-on .ic{color:var(--lote);fill:var(--lote)}
+.tile.fav>a.tile-nome{margin:12px 14px 0}
+.tile.fav .st{white-space:normal}

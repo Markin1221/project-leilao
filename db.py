@@ -45,6 +45,15 @@ CREATE TABLE IF NOT EXISTS fotos (
     ln INTEGER, seq INTEGER, url_vga TEXT, url_hd TEXT, arquivo TEXT,
     PRIMARY KEY (ln, seq)
 );
+CREATE TABLE IF NOT EXISTS favoritos (
+    ln INTEGER PRIMARY KEY,
+    criado_em TEXT,
+    nota TEXT,
+    ultimo_leilao TEXT,      -- data do ultimo leilao ja avisado
+    ultima_verificacao TEXT,
+    situacao TEXT,
+    avisou_venda INTEGER DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS lances_hist (
     ln INTEGER, ts TEXT, lance REAL
 );

@@ -64,6 +64,13 @@
     </dl>
     {% if l.obs %}<p class="obs">{{ icone('doc') }}{{ l.obs }}</p>{% endif %}
 
+    {% if fav %}
+    <form method="post" action="{{ url_for('favorito_remover', ln=l.ln) }}"><input type="hidden" name="volta" value="{{ request.path }}">
+      <button class="claro estrela-on" style="width:100%">{{ icone('estrela') }}Nos favoritos · remover</button></form>
+    {% else %}
+    <form method="post" action="{{ url_for('favorito_adicionar') }}"><input type="hidden" name="l" value="{{ l.ln }}"><input type="hidden" name="volta" value="{{ request.path }}">
+      <button class="claro" style="width:100%">{{ icone('estrela') }}Favoritar e avisar quando entrar em leilão</button></form>
+    {% endif %}
     <a class="botao" href="{{ url_for('moto_registrar', ln=l.ln) }}">{{ icone('ok') }}Comprei esse lote</a>
     <a class="botao claro" href="{{ url_for('lote_link', l=l.ln, calc=1) }}">{{ icone('calc') }}Ajustar a conta</a>
     <a class="botao claro" href="https://www.copart.com.br/lot/{{ l.ln }}" target="_blank" rel="noopener">{{ icone('fora') }}Abrir na Copart</a>

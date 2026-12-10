@@ -18,6 +18,8 @@ app.jinja_env.filters["brl"] = brl
 def nome_bonito(t):
     """'2017 HONDA XRE 300' -> '2017 Honda XRE 300'; siglas e codigos ficam em maiusculas."""
     def w(x):
+        if x.upper() in ("DE", "DA", "DO", "DOS", "DAS", "E"):
+            return x.lower()
         if any(c.isdigit() for c in x) or len(x) <= 3 or "-" in x:
             return x.upper() if len(x) <= 3 else x
         return x.capitalize()
@@ -382,6 +384,7 @@ def ficha_lote(ln):
         fotos = con.execute("SELECT * FROM fotos WHERE ln=? ORDER BY seq", (ln,)).fetchall()
         lances = con.execute("SELECT ts, lance FROM lances_hist WHERE ln=? ORDER BY ts", (ln,)).fetchall()
         d, r, fora, tip = analisar_lote(con, l, carregar(), modelo.prever([l]).get(l["ln"]))
+        fav = con.execute("SELECT 1 FROM favoritos WHERE ln=?", (ln,)).fetchone() is not None
     campos = []
     for k, nome in CAMPOS_FICHA:
         v = l[k]
@@ -402,7 +405,7 @@ def ficha_lote(ln):
             pass
     return render_template("lote.html", l=l, campos=campos, fotos=fotos, lances=lances,
                            extras=sorted(extras.items()), an={"d": d, "r": r, "fora": fora, "tip": tip},
-                           categorias=CATEGORIAS)
+                           categorias=CATEGORIAS, fav=fav)
 
 
 @app.route("/fotos/<path:arq>")
@@ -540,6 +543,89 @@ def modelo_treinar():
     except Exception as e:  # dados insuficientes etc.
         return redirect(url_for("pagina_modelo", erro=str(e)))
     return redirect(url_for("pagina_modelo"))
+
+
+# ---------------- Favoritos ----------------
+@app.route("/favoritos")
+def favoritos():
+    import central
+    cfg = carregar()
+    with conectar() as con:
+        favs = con.execute("""SELECT f.*, l.descricao, l.versao, l.valor_ref, l.lance_atual, l.data_leilao, l.foto,
+                                     l.local_fisico, l.patio_leilao, l.valor_final, l.vendido, l.lote_no_leilao
+                              FROM favoritos f LEFT JOIN lotes_leilao l ON l.ln = f.ln
+                              ORDER BY f.criado_em DESC""").fetchall()
+    tok = cfg.get("central_token") or ""
+    return render_template("favoritos.html", favs=favs, cfg=cfg, configurada=central.configurada(cfg),
+                           token_mascara=(tok[:4] + "…" + tok[-4:]) if len(tok) > 10 else "",
+                           msg=request.args.get("msg"), erro=request.args.get("erro"))
+
+
+@app.route("/favoritos/adicionar", methods=["POST"])
+def favorito_adicionar():
+    import copart
+    ln = copart.num_lote(request.form.get("l", ""))
+    if not ln:
+        return redirect(url_for("favoritos", erro="Cole o link ou o código do lote."))
+    with conectar() as con:
+        tem = con.execute("SELECT 1 FROM lotes_leilao WHERE ln=?", (ln,)).fetchone()
+    if not tem:  # lote que nao esta no banco: busca na Copart
+        try:
+            if not copart.importar_lote(ln):
+                return redirect(url_for("favoritos", erro=f"Lote {ln} não encontrado na Copart."))
+        except Exception as e:
+            return redirect(url_for("favoritos", erro=f"Não consegui buscar o lote {ln}: {e}"))
+    with conectar() as con:
+        con.execute("INSERT OR IGNORE INTO favoritos (ln, criado_em, nota) VALUES (?,?,?)",
+                    (ln, date.today().isoformat(), request.form.get("nota") or None))
+    volta = request.form.get("volta")
+    return redirect(volta if volta and volta.startswith("/") else url_for("favoritos", msg=f"Lote {ln} nos favoritos."))
+
+
+@app.route("/favoritos/<int:ln>/remover", methods=["POST"])
+def favorito_remover(ln):
+    with conectar() as con:
+        con.execute("DELETE FROM favoritos WHERE ln=?", (ln,))
+    volta = request.form.get("volta")
+    return redirect(volta if volta and volta.startswith("/") else url_for("favoritos"))
+
+
+@app.route("/favoritos/central", methods=["POST"])
+def favoritos_central():
+    from config import salvar
+    url = (request.form.get("central_url") or "").strip().rstrip("/")
+    tok = (request.form.get("central_token") or "").strip()
+    novo = {"central_url": url}
+    if tok:  # vazio = mantem o token atual
+        novo["central_token"] = tok
+    if url and not url.startswith(("https://", "http://")):
+        return redirect(url_for("favoritos", erro="O endereço precisa começar com https://"))
+    salvar(novo)
+    return redirect(url_for("favoritos", msg="Central salva."))
+
+
+@app.route("/favoritos/testar", methods=["POST"])
+def favoritos_testar():
+    import central
+    try:
+        bot = central.chamar("getMe")
+        central.notificar("✅ *Arremate conectado.* Você vai receber aqui quando um favorito entrar em leilão.",
+                          prioridade="low")
+    except Exception as e:
+        return redirect(url_for("favoritos", erro=f"Falhou: {e}"))
+    return redirect(url_for("favoritos", msg=f"Mensagem de teste enviada pelo bot {bot.get('name', '')}."))
+
+
+@app.route("/favoritos/conferir", methods=["POST"])
+def favoritos_conferir():
+    import copart
+    try:
+        copart.iniciar()
+        with copart.navegador(perfil=copart.PERFIL_SITE) as page:
+            copart.verificar_favoritos(page)
+    except Exception as e:
+        return redirect(url_for("favoritos", erro=f"Não consegui conferir: {e}"))
+    return redirect(url_for("favoritos", msg="Favoritos conferidos agora."))
 
 
 # ---- FIPE (o navegador pede, o servidor busca e guarda em cache) ----
