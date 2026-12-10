@@ -207,30 +207,64 @@ def salvar_detalhe(con, ln, det):
 PASTA_FOTOS = Path(__file__).parent / "fotos"
 
 
+def _baixar_foto(url, destino):
+    """Baixa uma foto direto do servidor de imagens da Copart (publico)."""
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Referer": SITE})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        dados = r.read()
+    if len(dados) > 1000:
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.write_bytes(dados)
+
+
 def salvar_fotos(page, con, ln, baixar=True):
-    """Guarda a lista de fotos do lote e (opcional) baixa a versao media (VGA) pra pasta fotos/<lote>/."""
+    """Guarda a lista de fotos do lote e (opcional) baixa a versao media (VGA) pra pasta fotos/<lote>/,
+    6 de cada vez."""
+    from concurrent.futures import ThreadPoolExecutor
     j = get_json(page, f"/public/data/lotdetails/solr/lotImages/{ln}")
     lista = ((j.get("data") or {}).get("imagesList") or {})
     vga = {f["sequenceNumber"]: f["url"] for f in lista.get("FULL_IMAGE") or []}
     hd = {f["sequenceNumber"]: f["url"] for f in lista.get("HIGH_RESOLUTION_IMAGE") or []}
-    for seq in sorted(set(vga) | set(hd)):
-        arq = None
-        if baixar and vga.get(seq):
-            destino = PASTA_FOTOS / str(ln) / f"{seq:02d}.jpg"
-            if not destino.exists():
-                try:
+    seqs = sorted(set(vga) | set(hd))
+    destino = {seq: PASTA_FOTOS / str(ln) / f"{seq:02d}.jpg" for seq in seqs}
+    if baixar:
+        faltam = [seq for seq in seqs if vga.get(seq) and not destino[seq].exists()]
+
+        def uma(seq):
+            try:
+                _baixar_foto(vga[seq], destino[seq])
+            except Exception:
+                try:  # plano B: pelo navegador do robo
                     r = page.request.get(vga[seq], timeout=30000)
                     if r.ok:
-                        destino.parent.mkdir(parents=True, exist_ok=True)
-                        destino.write_bytes(r.body())
-                    time.sleep(0.3)
+                        destino[seq].parent.mkdir(parents=True, exist_ok=True)
+                        destino[seq].write_bytes(r.body())
                 except Exception as e:
-                    log(f"    foto {ln}/{seq} falhou: {e}")
-            if destino.exists():
-                arq = f"{ln}/{seq:02d}.jpg"
+                    return f"{seq}: {e}"
+        if faltam:
+            # o plano B usa o navegador, que nao pode ser usado de varias threads: tenta em paralelo so o download direto
+            erros = []
+            with ThreadPoolExecutor(6) as ex:
+                for seq, ok in zip(faltam, ex.map(lambda q: _tenta_direto(vga[q], destino[q]), faltam)):
+                    if not ok:
+                        erros.append(seq)
+            for seq in erros:
+                falha = uma(seq)
+                if falha:
+                    log(f"    foto {ln}/{falha}")
+    for seq in seqs:
+        arq = f"{ln}/{seq:02d}.jpg" if destino[seq].exists() else None
         con.execute("INSERT OR REPLACE INTO fotos (ln, seq, url_vga, url_hd, arquivo) VALUES (?,?,?,?,?)",
                     (ln, seq, vga.get(seq), hd.get(seq), arq))
-    con.execute("UPDATE lotes_leilao SET n_fotos=? WHERE ln=?", (len(set(vga) | set(hd)), ln))
+    con.execute("UPDATE lotes_leilao SET n_fotos=? WHERE ln=?", (len(seqs), ln))
+
+
+def _tenta_direto(url, destino):
+    try:
+        _baixar_foto(url, destino)
+        return destino.exists()
+    except Exception:
+        return False
 
 
 # ---------------- alertas ----------------
@@ -285,6 +319,8 @@ def atualizar():
             if x["data"] >= date.today().isoformat() and x["itens"] and x["aid"] not in vistos:
                 vistos.add(x["aid"])
                 leiloes.append(x)
+        # leiloes de outros patios primeiro (sao rapidos: so os veiculos guardados aqui)
+        leiloes.sort(key=lambda x: (x["patio"] in cfg["patios"], x["data"]))
         log(f"{len(leiloes)} leilão(ões) com lotes no calendário")
         local = (cfg.get("local_fisico") or "").upper()
         for lei in leiloes:
@@ -307,7 +343,7 @@ def atualizar():
             for l in lotes:
                 det = None
                 if l["ln"] not in conhecidos:  # detalhe e fotos so na primeira vez
-                    time.sleep(1.5)
+                    time.sleep(0.8)
                     det = detalhe(page, l["ln"])
                 with conectar() as con:
                     salvar_lote(con, l, lei["data"], lei["aid"], det)

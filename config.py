@@ -27,7 +27,7 @@ PADRAO = {
     "pessimista_manutencao_x": 2,    # ...e a manutencao sai o dobro
     "navegador_visivel": False,     # mude para true se a Copart bloquear o robo
     "pesquisar_olx": False,         # a OLX bloqueia robos (Cloudflare); desligado
-    "baixar_fotos": True,           # baixa as fotos (tamanho medio) pra pasta fotos/
+    "baixar_fotos": True,           # baixa as fotos (tamanho medio) pra pasta fotos/; False usa direto da Copart
     # carro: manutencao padrao = a da moto x este fator
     "manutencao_carro_x": 4,
     "telegram_token": "",
