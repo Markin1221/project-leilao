@@ -16,7 +16,7 @@ ARQ_MODELO = PASTA / "modelo.joblib"
 ARQ_METRICAS = PASTA / "metricas.json"
 
 CATEGORICAS = ["tipo_veiculo", "categoria", "dano", "condicao", "combustivel", "tipo_documento",
-               "marca", "comitente", "tipo_chassi"]
+               "marca", "comitente", "tipo_chassi", "patio_leilao"]
 NUMERICAS = ["idade", "log_fipe", "fora_patio", "tem_chave"]
 
 # metas de quantidade de vendidos (com preco) para treinar
@@ -27,7 +27,7 @@ META_SEGMENTO = 300    # para um modelo so de um tipo (ex.: so motos)
 NOMES = {"tipo_veiculo": "Tipo", "categoria": "Condição do lote", "dano": "Monta", "condicao": "Funcionamento",
          "combustivel": "Combustível", "tipo_documento": "Documento", "marca": "Marca", "comitente": "Comitente",
          "tipo_chassi": "Chassi", "idade": "Idade", "log_fipe": "Valor FIPE", "fora_patio": "Fora do pátio",
-         "tem_chave": "Tem chave"}
+         "tem_chave": "Tem chave", "patio_leilao": "Pátio do leilão"}
 
 
 def disponivel():
@@ -54,7 +54,10 @@ def _features(df):
     ano = pd.to_numeric(df["ano"], errors="coerce")
     X["idade"] = date.today().year - ano
     X["log_fipe"] = np.log(df["valor_ref"].clip(lower=1000))
-    X["fora_patio"] = (~df["local_fisico"].fillna("").str.upper().str.contains("VIT")).astype(int)
+    # veiculo guardado em outro patio que nao o do leilao (frete pesa no lance)
+    fis = df["local_fisico"].map(_norm).str.split(" - ").str[0]
+    lei = df["patio_leilao"].fillna("Vitória de Santo Antão - PE").map(_norm).str.split(" - ").str[0]
+    X["fora_patio"] = (fis != lei).astype(int)
     X["tem_chave"] = (df["chave"].fillna("") == "Sim").astype(int)
     return X
 
@@ -130,6 +133,11 @@ def treinar():
     return met
 
 
+def precisa_treinar():
+    m = _carregar()
+    return bool(m) and set(m["categorias"]) != set(CATEGORICAS)
+
+
 def metricas():
     try:
         return json.loads(ARQ_METRICAS.read_text(encoding="utf-8"))
@@ -160,6 +168,8 @@ def prever(lotes):
     if df.empty:
         return {}
     X = _features(df)
+    if set(m["categorias"]) != set(CATEGORICAS):
+        return {}  # modelo treinado com outra versao: precisa treinar de novo
     for c in CATEGORICAS:  # mesmas categorias do treino (valor novo vira desconhecido)
         X[c] = pd.Categorical(X[c].astype(str), categories=m["categorias"][c])
     p = m["modelo"].predict(X)

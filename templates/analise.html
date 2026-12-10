@@ -90,9 +90,9 @@
 const DIMS = {
   tipo: 'Tipo de veículo', marca: 'Marca', modelo: 'Modelo', cat: 'Condição do lote', dano: 'Monta',
   cond: 'Funcionamento', comb: 'Combustível', doc: 'Documento', comit: 'Comitente', local: 'Local físico',
-  chave: 'Chave', situ: 'Situação', faixa_idade: 'Idade', faixa_fipe: 'Faixa de FIPE', data: 'Leilão (data)', dia: 'Dia da semana'
+  chave: 'Chave', situ: 'Situação', pleilao: 'Pátio do leilão', faixa_idade: 'Idade', faixa_fipe: 'Faixa de FIPE', data: 'Leilão (data)', dia: 'Dia da semana'
 };
-const FILTRAVEIS = ['situ', 'tipo', 'marca', 'modelo', 'cat', 'dano', 'cond', 'doc', 'comb', 'comit', 'local', 'chave'];
+const FILTRAVEIS = ['pleilao', 'situ', 'tipo', 'marca', 'modelo', 'cat', 'dano', 'cond', 'doc', 'comb', 'comit', 'local', 'chave'];
 const METRICAS = {
   n: ['Quantidade de lotes', v => v.length, 'int'],
   vend: ['Vendidos', v => v.filter(r => r.situ === 'Vendido').length, 'int'],
@@ -432,7 +432,7 @@ function csv(nome, cab, linhas) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], {type: 'text/csv;charset=utf-8'})); a.download = nome; a.click();
 }
 document.getElementById('exportar').onclick = () => {
-  const cols = ['ln', 'data', 'lote', 'tipo', 'marca', 'modelo', 'versao', 'ano', 'cat', 'dano', 'cond', 'doc', 'comb', 'comit', 'local', 'chave', 'fipe', 'lance', 'final', 'ultimo', 'pct', 'situ'];
+  const cols = ['ln', 'data', 'pleilao', 'lote', 'tipo', 'marca', 'modelo', 'versao', 'ano', 'cat', 'dano', 'cond', 'doc', 'comb', 'comit', 'local', 'chave', 'fipe', 'lance', 'final', 'ultimo', 'pct', 'situ'];
   csv('arremate-lotes.csv', cols, filtrar().map(r => cols.map(c => c === 'pct' && r.pct != null ? (r.pct * 100).toFixed(1).replace('.', ',') : typeof r[c] === 'number' ? String(r[c]).replace('.', ',') : r[c])));
 };
 document.getElementById('pv-csv').onclick = () => PIVO && csv('arremate-tabela-dinamica.csv', PIVO.cab, PIVO.linhas.map(l => l.map(x => typeof x === 'number' ? String(+x.toFixed(4)).replace('.', ',') : x)));

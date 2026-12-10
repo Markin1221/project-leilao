@@ -23,6 +23,8 @@ from config import carregar
 from db import conectar, iniciar
 
 PERFIL = Path(__file__).parent / "perfil_copart"
+PERFIL_SITE = Path(__file__).parent / "perfil_site"  # usado pelo site, para nao travar com o robo
+PERFIL_ATUALIZAR = Path(__file__).parent / "perfil_atualizar"  # atualizar/resultados rodam junto com o ao vivo
 
 # console/log do Windows: nao quebrar com acento ou emoji
 for _s in (sys.stdout, sys.stderr):
@@ -66,12 +68,12 @@ def nao_dormir(ligar=True):
 
 
 @contextmanager
-def navegador(visivel=None):
+def navegador(visivel=None, perfil=None):
     from playwright.sync_api import sync_playwright
     cfg = carregar()
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
-            str(PERFIL), headless=not (visivel if visivel is not None else cfg["navegador_visivel"]),
+            str(perfil or PERFIL), headless=not (visivel if visivel is not None else cfg["navegador_visivel"]),
             locale="pt-BR", viewport={"width": 1280, "height": 900})
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.goto(SITE, wait_until="domcontentloaded", timeout=60000)
@@ -86,14 +88,16 @@ def get_json(page, url):
     return page.evaluate("async (u) => (await fetch(u, {signal: AbortSignal.timeout(30000)})).json()", url)
 
 
-def leiloes_do_patio(page, patio):
+def leiloes_do_patio(page, patio=None):
+    """Leiloes do calendario. patio=None: de todos os patios."""
     j = get_json(page, "/public/data/auctionsCalendarList")
     out = []
     for s in j["data"]["saleList"]:
-        if s.get("yardNumber") != patio:
+        if patio is not None and s.get("yardNumber") != patio:
             continue
         d = str(s["auctionDate"]["dateAsInt"])
-        out.append({"aid": s["auctionNumber"], "data": f"{d[:4]}-{d[4:6]}-{d[6:]}",
+        out.append({"aid": s["auctionNumber"], "data": f"{d[:4]}-{d[4:6]}-{d[6:]}", "nome": s.get("saleName"),
+                    "patio": s.get("yardNumber"),
                     "inicio": s.get("currentSaleTimeEpoch"),
                     "itens": sum(l.get("itemCount", 0) for l in s.get("laneInfoList") or [])})
     return out
@@ -116,6 +120,38 @@ def detalhe(page, ln):
     return (j.get("data") or {}).get("lotDetails") or {}
 
 
+def lista_de_detalhe(det):
+    """Monta, a partir da ficha do lote, o mesmo formato que vem na lista do leilao."""
+    return {"ln": det["ln"], "ld": f"{det.get('lcy') or ''} {det.get('mkn') or ''} {det.get('lm') or ''}".strip(),
+            "mkn": det.get("mkn"), "lm": det.get("lm"), "lcy": det.get("lcy"), "manufactureYear": det.get("my"),
+            "lossType": det.get("lt"), "damageClassification": det.get("dtd"), "drivabilityRating": det.get("drvr"),
+            "yn": det.get("pyn") or det.get("yn"), "syn": det.get("yn"), "la": det.get("la"),
+            "hb": det.get("currBid") or det.get("hb"), "sellerName": det.get("scn"), "tims": det.get("tims"),
+            "vehicleType": det.get("vehTypDesc"), "aan": det.get("aan"), "fv": det.get("fv"), "td": det.get("stt"),
+            "eng": det.get("egn")}
+
+
+def importar_lote(ln, page=None):
+    """Busca um lote qualquer (de qualquer patio) e grava no banco. Devolve o detalhe ou {}."""
+    def rodar(pg):
+        det = detalhe(pg, ln)
+        if not det.get("ln"):
+            return {}
+        data = datetime.fromtimestamp(det["ad"] / 1000).date().isoformat() if det.get("ad") else date.today().isoformat()
+        with conectar() as con:
+            salvar_lote(con, lista_de_detalhe(det), data, None, det)
+            try:
+                salvar_fotos(pg, con, det["ln"], carregar()["baixar_fotos"])
+            except Exception as e:
+                log(f"fotos do lote {ln} falharam: {e}")
+        return det
+    if page is not None:
+        return rodar(page)
+    iniciar()
+    with navegador(perfil=PERFIL_SITE) as pg:
+        return rodar(pg)
+
+
 def num_lote(texto):
     m = re.search(r"(\d{5,})", str(texto))
     return int(m.group(1)) if m else None
@@ -135,7 +171,7 @@ def salvar_lote(con, l, data_leilao, aid, det=None):
             valor_final=CASE WHEN excluded.data_leilao > data_leilao THEN NULL ELSE valor_final END,
             vendido=CASE WHEN excluded.data_leilao > data_leilao THEN NULL ELSE vendido END,
             status_final=CASE WHEN excluded.data_leilao > data_leilao THEN NULL ELSE status_final END,
-            auction_id=excluded.auction_id, data_leilao=excluded.data_leilao,
+            auction_id=COALESCE(excluded.auction_id, auction_id), data_leilao=excluded.data_leilao,
             lance_atual=excluded.lance_atual, condicao=excluded.condicao, dano=excluded.dano,
             local_fisico=excluded.local_fisico, valor_ref=excluded.valor_ref,
             versao=COALESCE(excluded.versao, versao), km=COALESCE(excluded.km, km),
@@ -149,6 +185,8 @@ def salvar_lote(con, l, data_leilao, aid, det=None):
           l.get("tims"), datetime.now().isoformat(timespec="seconds"),
           l.get("vehicleType"), l.get("aan") or None, l.get("fv"), l.get("td"), l.get("eng") or None,
           json.dumps(l, ensure_ascii=False)))
+    if l.get("syn"):
+        con.execute("UPDATE lotes_leilao SET patio_leilao=? WHERE ln=?", (l["syn"], l["ln"]))
     if det.get("ln"):
         salvar_detalhe(con, l["ln"], det)
 
@@ -239,14 +277,30 @@ def atualizar():
     cfg = carregar()
     iniciar()
     corrigir_interrogacoes()
-    with navegador() as page:
+    with navegador(perfil=PERFIL_ATUALIZAR) as page:
         buscar_resultados(page)
-        leiloes = [x for x in leiloes_do_patio(page, cfg["patio"]) if x["data"] >= date.today().isoformat()]
-        log(f"{len(leiloes)} leilão(ões) do pátio {cfg['patio']}")
+        # todos os leiloes futuros (de qualquer patio); sem repetir o mesmo leilao
+        vistos, leiloes = set(), []
+        for x in leiloes_do_patio(page):
+            if x["data"] >= date.today().isoformat() and x["itens"] and x["aid"] not in vistos:
+                vistos.add(x["aid"])
+                leiloes.append(x)
+        log(f"{len(leiloes)} leilão(ões) com lotes no calendário")
+        local = (cfg.get("local_fisico") or "").upper()
         for lei in leiloes:
-            lotes = lotes_do_leilao(page, lei["aid"])
+            try:
+                lotes = lotes_do_leilao(page, lei["aid"])
+            except Exception as e:
+                log(f"  {lei['data']} {lei['nome']}: erro {e}")
+                continue
+            if lei["patio"] not in cfg["patios"]:
+                # leilao de outro patio: so os veiculos guardados no seu patio
+                lotes = [l for l in lotes if local and local in (l.get("yn") or "").upper()]
+                if not lotes:
+                    time.sleep(1)
+                    continue
             motos = sum(1 for l in lotes if l.get("vehicleType") == "Motos")
-            log(f"  {lei['data']} (leilão {lei['aid']}): {len(lotes)} veículos ({motos} motos)")
+            log(f"  {lei['data']} {lei['nome']} (leilão {lei['aid']}): {len(lotes)} veículos ({motos} motos)")
             with conectar() as con:
                 conhecidos = {r[0] for r in con.execute(
                     "SELECT ln FROM lotes_leilao WHERE bruto_detalhe IS NOT NULL AND n_fotos IS NOT NULL")}
@@ -342,7 +396,7 @@ def buscar_resultados(page=None):
     if page is not None:
         rodar(page)
     else:
-        with navegador() as pg:
+        with navegador(perfil=PERFIL_ATUALIZAR) as pg:
             rodar(pg)
 
 

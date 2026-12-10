@@ -5,7 +5,10 @@ from pathlib import Path
 ARQ = Path(__file__).parent / "config.json"
 
 PADRAO = {
-    "patio": 92,                    # Vitoria de Santo Antao - PE
+    "patio": 92,                    # patio principal (ao vivo): Vitoria de Santo Antao - PE
+    "patios": [92],                 # leiloes gravados inteiros (todos os lotes)
+    # de leiloes de OUTROS patios, grava so os veiculos guardados aqui (local fisico contem o texto)
+    "local_fisico": "VITÓRIA DE SANTO ANTÃO",
     "comissao_pct": 5,
     "taxas_padrao": 500,            # CHUTE: taxa adm/patio da Copart (confira no edital)
     "documentacao_padrao": 600,     # CHUTE: transferencia + vistoria + laudo
@@ -42,4 +45,6 @@ def carregar():
     cfg = {**PADRAO, **dados}
     for k in ("fator_revenda", "fator_sobre_anuncio", "manutencao_padrao"):  # mantem chaves novas mesmo com config antigo
         cfg[k] = {**PADRAO[k], **dados.get(k, {})}
+    if not cfg.get("patios"):
+        cfg["patios"] = [cfg["patio"]]
     return cfg

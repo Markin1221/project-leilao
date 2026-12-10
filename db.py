@@ -66,7 +66,7 @@ COLUNAS_EXTRAS = [
     ("tipo_documento", "TEXT"), ("blindado", "INTEGER"), ("chave", "TEXT"), ("final_placa", "TEXT"),
     ("combustivel", "TEXT"), ("cor", "TEXT"), ("motor", "TEXT"), ("comitente", "TEXT"), ("patio", "TEXT"),
     ("condicoes_url", "TEXT"), ("vendido", "INTEGER"), ("n_fotos", "INTEGER"),
-    ("bruto_lista", "TEXT"), ("bruto_detalhe", "TEXT"),
+    ("bruto_lista", "TEXT"), ("bruto_detalhe", "TEXT"), ("patio_leilao", "TEXT"),
 ]
 
 
@@ -90,3 +90,6 @@ def iniciar():
         # lotes gravados antes de salvar o tipo: o robo so pegava motos nessa epoca
         con.execute("""UPDATE lotes_leilao SET tipo_veiculo='Motos'
                        WHERE tipo_veiculo IS NULL AND data_leilao <= '2026-11-06'""")
+        # ate dez/2026 so o patio de Vitoria era acompanhado
+        con.execute("""UPDATE lotes_leilao SET patio_leilao='Vitória de Santo Antão - PE'
+                       WHERE patio_leilao IS NULL AND auction_id IS NOT NULL""")

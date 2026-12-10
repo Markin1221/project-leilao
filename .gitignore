@@ -8,3 +8,5 @@ debug_olx.*
 fotos/
 .*.lock
 modelo/
+perfil_site/
+perfil_atualizar/

@@ -12,6 +12,7 @@
   </form>
 </div>
 
+{% if desatualizado %}<p class="aviso">{{ icone('alerta') }}O modelo foi treinado antes de existir o pátio do leilão como variável. Clique em "Treinar de novo" para as previsões voltarem.</p>{% endif %}
 {% if erro %}<p class="aviso">{{ icone('alerta') }}{{ erro }}</p>{% endif %}
 {% if not ok %}<p class="aviso">{{ icone('alerta') }}As bibliotecas de previsão ainda não estão instaladas. Feche e abra o <code>iniciar.bat</code>: ele instala sozinho na primeira vez.</p>{% endif %}
 

@@ -4,26 +4,33 @@
 {% block conteudo %}
 <div class="cabeca">
   <h1>Sugestões</h1>
-  <p class="sub">Lotes do pátio de Vitória de Santo Antão. Última busca {{ (ult or 'nunca')[8:10] }}/{{ (ult or '')[5:7] }} às {{ (ult or '')[11:16] }}</p>
+  <p class="sub">Veículos guardados em Vitória de Santo Antão, de qualquer leilão da Copart (e o leilão de Vitória inteiro). Última busca {{ (ult or 'nunca')[8:10] }}/{{ (ult or '')[5:7] }} às {{ (ult or '')[11:16] }}</p>
 </div>
 
-<div class="abas" role="tablist">
-  {% for t in tipos %}<a href="{{ url_for('sugestoes', tipo=t) }}" {% if t == tipo %}aria-current="page"{% endif %}>{{ t }}</a>{% endfor %}
-  <a href="{{ url_for('sugestoes', tipo='todos') }}" {% if tipo == 'todos' %}aria-current="page"{% endif %}>Todos</a>
+{% if patios|length > 1 %}
+<div class="abas" aria-label="Leilão">
+  <a href="{{ url_for('sugestoes', tipo=tipo) }}" {% if not patio %}aria-current="page"{% endif %}>Todos os leilões</a>
+  {% for pt in patios %}<a href="{{ url_for('sugestoes', tipo=tipo, patio=pt) }}" {% if pt == patio %}aria-current="page"{% endif %}>Leilão {{ pt|nome }}</a>{% endfor %}
+</div>
+{% endif %}
+<div class="abas" aria-label="Tipo de veículo">
+  {% for t in tipos %}<a href="{{ url_for('sugestoes', tipo=t, patio=patio or None) }}" {% if t == tipo %}aria-current="page"{% endif %}>{{ t }}</a>{% endfor %}
+  <a href="{{ url_for('sugestoes', tipo='todos', patio=patio or None) }}" {% if tipo == 'todos' %}aria-current="page"{% endif %}>Todos</a>
 </div>
 
 <form action="{{ url_for('lote_link') }}" class="colar">
   {{ icone('doc') }}
-  <input name="l" placeholder="Cole o link ou o código de um lote da Copart" aria-label="Link ou código do lote">
+  <input name="l" placeholder="Cole o link ou o código de qualquer lote da Copart (qualquer pátio)" aria-label="Link ou código do lote">
   <button>Analisar</button>
 </form>
 {% if erro %}<p class="aviso">{{ icone('alerta') }}{{ erro }}</p>{% endif %}
 
 {% set ns = namespace(data='') %}
 {% for it in itens %}{% set l = it.l %}{% set r = it.r %}
-  {% if l.data_leilao != ns.data %}
-    {% if ns.data %}</div>{% endif %}{% set ns.data = l.data_leilao %}
-    <h2 class="secao">{{ icone('martelo') }}Leilão de {{ l.data_leilao[8:10] }}/{{ l.data_leilao[5:7] }}</h2>
+  {% set chave_g = l.data_leilao ~ (l.patio_leilao or '') %}
+  {% if chave_g != ns.data %}
+    {% if ns.data %}</div>{% endif %}{% set ns.data = chave_g %}
+    <h2 class="secao">{{ icone('martelo') }}Leilão de {{ l.data_leilao[8:10] }}/{{ l.data_leilao[5:7] }}{% if l.patio_leilao %} <small>· {{ l.patio_leilao|nome }}</small>{% endif %}</h2>
     <div class="tiles">
   {% endif %}
   {% set bom = it.folga > 0 and it.d.categoria != 'sucata' %}

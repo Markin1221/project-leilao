@@ -293,11 +293,17 @@ def analisar_lote(con, l, cfg, pred=None):
 def sugestoes():
     cfg = carregar()
     tipo = request.args.get("tipo", "Motos")
+    patio = request.args.get("patio", "")
     with conectar() as con:
         tipos = [r[0] for r in con.execute("""SELECT tipo_veiculo, COUNT(*) FROM lotes_leilao WHERE data_leilao>=?
                     AND tipo_veiculo IS NOT NULL GROUP BY tipo_veiculo
                     ORDER BY tipo_veiculo<>'Motos', COUNT(*) DESC""", (hoje(),))]
-        filtro, args = ("", (hoje(),)) if tipo == "todos" else (" AND tipo_veiculo=?", (hoje(), tipo))
+        filtro, args = ("", [hoje()]) if tipo == "todos" else (" AND tipo_veiculo=?", [hoje(), tipo])
+        if patio:
+            filtro += " AND patio_leilao=?"
+            args.append(patio)
+        patios = [r[0] for r in con.execute("""SELECT patio_leilao FROM lotes_leilao WHERE data_leilao>=?
+                    AND valor_final IS NULL AND patio_leilao IS NOT NULL GROUP BY 1 ORDER BY COUNT(*) DESC""", (hoje(),))]
         lotes = con.execute("SELECT * FROM lotes_leilao WHERE data_leilao>=? AND valor_final IS NULL" + filtro
                             + " ORDER BY data_leilao, ln",
                             args).fetchall()
@@ -308,9 +314,9 @@ def sugestoes():
             d, r, fora, tip = analisar_lote(con, l, cfg, preds.get(l["ln"]))
             itens.append({"l": l, "d": d, "r": r, "fora": fora, "tip": tip,
                           "folga": r["lance_max"] - (tip["previsto"] or l["lance_atual"] or 0)})
-    itens.sort(key=lambda x: (x["l"]["data_leilao"], -x["folga"]))
+    itens.sort(key=lambda x: (x["l"]["data_leilao"], x["l"]["patio_leilao"] or "", -x["folga"]))
     return render_template("sugestoes.html", itens=itens, ult=ult, cfg=cfg, categorias=CATEGORIAS,
-                           tipos=tipos, tipo=tipo)
+                           tipos=tipos, tipo=tipo, patios=patios, patio=patio)
 
 
 CAMPOS_FICHA = [("lote_no_leilao", "Lote no leilão"), ("ln", "Código"), ("descricao", "Descrição"),
@@ -419,22 +425,33 @@ def historico():
 
 @app.route("/lote")
 def lote_link():
-    """Analisa um lote colando o link ou o numero."""
+    """Cola o link ou o codigo de um lote de qualquer patio: grava no banco e abre a ficha com a previsao.
+    Com ?calc=1 abre direto na calculadora."""
     import copart
     ln = copart.num_lote(request.args.get("l", ""))
     if not ln:
         return redirect(url_for("sugestoes"))
-    with copart.navegador() as page:
-        det = copart.detalhe(page, ln)
-    if not det.get("ln"):
+    if request.args.get("calc"):
+        with conectar() as con:
+            l = con.execute("SELECT * FROM lotes_leilao WHERE ln=?", (ln,)).fetchone()
+        if l:
+            cfg = carregar()
+            with conectar() as con:
+                d, r, fora, tip = analisar_lote(con, l, cfg, modelo.prever([l]).get(ln))
+            q = {"fipe": f"{l['valor_ref'] or 0:.2f}".replace(".", ","),
+                 "lance": f"{tip['previsto'] or l['lance_atual'] or 0:.2f}".replace(".", ","),
+                 "descricao": nome_bonito(l["descricao"]), "ano": l["ano"] or "", "lote": ln,
+                 "categoria": d["categoria"], "frete": d["frete"]}
+            return redirect(url_for("calculadora", **q))
+    try:
+        det = copart.importar_lote(ln)
+    except Exception as e:
         return render_template("sugestoes.html", itens=[], ult=None, cfg=carregar(), categorias=CATEGORIAS,
-                               erro=f"Lote {ln} não encontrado na Copart.")
-    l = {"categoria": det.get("lt"), "dano": det.get("dtd"), "local_fisico": det.get("yn"),
-         "tipo_documento": det.get("stt")}
-    q = {"fipe": f"{det.get('la') or 0:.2f}".replace(".", ","), "lance": f"{det.get('currBid') or 0:.2f}".replace(".", ","),
-         "descricao": f"{det.get('mkn','')} {det.get('version') or det.get('lm','')}".strip(),
-         "ano": det.get("lcy", ""), "lote": ln, "categoria": categoria_lote(l)}
-    return redirect(url_for("calculadora", **q))
+                               tipos=[], tipo="", erro=f"Não consegui abrir o lote {ln}: {e}")
+    if not det:
+        return render_template("sugestoes.html", itens=[], ult=None, cfg=carregar(), categorias=CATEGORIAS,
+                               tipos=[], tipo="", erro=f"Lote {ln} não encontrado na Copart (pode já ter sido vendido).")
+    return redirect(url_for("ficha_lote", ln=ln))
 
 
 # ---------------- Analise ----------------
@@ -457,7 +474,7 @@ def api_analise():
     with conectar() as con:
         rows = con.execute("""SELECT ln, data_leilao, tipo_veiculo, marca, modelo, versao, ano, categoria, dano,
                                      condicao, combustivel, tipo_documento, comitente, local_fisico, chave,
-                                     valor_ref, valor_final, vendido, lance_atual, lote_no_leilao, foto
+                                     valor_ref, valor_final, vendido, lance_atual, lote_no_leilao, foto, patio_leilao
                               FROM lotes_leilao""").fetchall()
     ano_atual = date.today().year
     out = []
@@ -486,6 +503,7 @@ def api_analise():
             "chave": r["chave"] or "Não informado", "fipe": ref or None, "final": fin if vend == 1 else None,
             "ultimo": fin if vend == 0 else None, "lance": r["lance_atual"] or None, "situ": situ, "pct": pct,
             "lote": r["lote_no_leilao"], "foto": r["foto"],
+            "pleilao": nome_bonito(r["patio_leilao"]) or "Avulso",
         })
     return jsonify(out)
 
@@ -509,7 +527,8 @@ def pagina_modelo():
                                  "lo": p[1] * l["valor_ref"], "hi": p[2] * l["valor_ref"]})
     return render_template("modelo.html", p=pront, met=met, ok=modelo.disponivel(), exemplos=exemplos,
                            metas={"minima": modelo.META_MINIMA, "boa": modelo.META_BOA,
-                                  "segmento": modelo.META_SEGMENTO}, erro=request.args.get("erro"))
+                                  "segmento": modelo.META_SEGMENTO}, erro=request.args.get("erro"),
+                           desatualizado=modelo.precisa_treinar())
 
 
 @app.route("/modelo/treinar", methods=["POST"])
