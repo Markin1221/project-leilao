@@ -40,8 +40,14 @@ JS_BUSCA = """async ({aid, pagina}) => {
     'start':String(pagina*100),'defaultSort':'true','showUpComing':'true'});
   const r = await fetch('/public/lots/search', {method:'POST', signal: AbortSignal.timeout(30000),
     headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:p});
-  return await r.json();
+  return await r.text();
 }"""
+
+JS_GET = "async (u) => (await fetch(u, {signal: AbortSignal.timeout(30000)})).text()"
+
+
+class Bloqueado(Exception):
+    """A Copart devolveu uma pagina (HTML) em vez de dados: protecao anti-robo."""
 
 
 LOG = Path(__file__).parent / "robo.log"
@@ -84,8 +90,25 @@ def navegador(visivel=None, perfil=None):
             ctx.close()
 
 
+def _avaliar(page, js, arg, tentativas=3):
+    """Roda um fetch no site e devolve o JSON. Se vier HTML (anti-robo), recarrega o site e tenta de novo."""
+    for i in range(tentativas):
+        txt = page.evaluate(js, arg)
+        try:
+            return json.loads(txt)
+        except (TypeError, ValueError):
+            if i == tentativas - 1:
+                raise Bloqueado("a Copart devolveu uma página em vez dos dados (proteção anti-robô)") from None
+            log(f"  Copart pediu verificação; recarregando o site e tentando de novo ({i + 1}/{tentativas - 1})…")
+            try:
+                page.goto(SITE, wait_until="domcontentloaded", timeout=60000)
+            except Exception:
+                pass
+            page.wait_for_timeout(8000 * (i + 1))
+
+
 def get_json(page, url):
-    return page.evaluate("async (u) => (await fetch(u, {signal: AbortSignal.timeout(30000)})).json()", url)
+    return _avaliar(page, JS_GET, url)
 
 
 def leiloes_do_patio(page, patio=None):
@@ -106,7 +129,7 @@ def leiloes_do_patio(page, patio=None):
 def lotes_do_leilao(page, aid):
     todos, pagina = [], 0
     while True:
-        j = page.evaluate(JS_BUSCA, {"aid": aid, "pagina": pagina})
+        j = _avaliar(page, JS_BUSCA, {"aid": aid, "pagina": pagina})
         res = j["data"]["results"]
         todos += res["content"]
         if len(todos) >= res["totalElements"] or not res["content"]:
@@ -371,7 +394,21 @@ def atualizar():
     cfg = carregar()
     iniciar()
     corrigir_interrogacoes()
-    with navegador(perfil=PERFIL_ATUALIZAR) as page:
+    try:
+        with navegador(perfil=PERFIL_ATUALIZAR) as page:
+            _atualizar(page, cfg)
+    except Bloqueado as e:
+        if cfg.get("navegador_visivel"):
+            raise
+        log(f"Bloqueado no modo invisível ({e}). Tentando de novo com o navegador visível…")
+        with navegador(visivel=True, perfil=PERFIL_ATUALIZAR) as page:
+            _atualizar(page, cfg)
+    alertar(cfg)
+    log("Pronto.")
+
+
+def _atualizar(page, cfg):
+    if True:
         buscar_resultados(page)
         # todos os leiloes futuros (de qualquer patio); sem repetir o mesmo leilao
         vistos, leiloes = set(), []
@@ -422,10 +459,10 @@ def atualizar():
             mercado.atualizar_precos(page, [tuple(m) for m in motos], log=log)
         try:
             verificar_favoritos(page)
+        except Bloqueado:
+            raise
         except Exception as e:
             log(f"Erro ao conferir favoritos: {e}")
-    alertar(cfg)
-    log("Pronto.")
 
 
 def finalizar(con, page, ln, motivo, so_resolvido=False):
