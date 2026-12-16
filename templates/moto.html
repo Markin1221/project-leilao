@@ -26,7 +26,7 @@
   <p class="nota">A diferença vira o gasto "Comissão e taxas do leilão".</p>
 </details>
 
-<h2>Gastos</h2>
+<h2 style="display:flex;justify-content:space-between;align-items:center">Gastos <a class="botao claro" style="font-size:.85rem" href="{{ url_for('gastos', v=m.id) }}">Ver na aba Gastos</a></h2>
 <table>
   <tr><th>Data</th><th>Tipo</th><th>Descrição</th><th class="dir">Valor</th><th></th></tr>
   {% for g in gastos %}
@@ -39,7 +39,7 @@
 <form method="post" action="{{ url_for('gasto_novo', mid=m.id) }}" class="linha">
   <input type="date" name="data" value="{{ hoje }}">
   <select name="tipo">
-    {% for t in ['Reparo','Peças','Documentação','Vistoria','Débitos','Frete','Leilao','Anúncio','Outro'] %}<option>{{ t }}</option>{% endfor %}
+    {% for t in TIPOS_GASTO %}<option>{{ t }}</option>{% endfor %}
   </select>
   <input name="descricao" placeholder="Descrição">
   <input name="valor" placeholder="Valor" inputmode="decimal" required>

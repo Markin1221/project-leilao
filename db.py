@@ -45,6 +45,10 @@ CREATE TABLE IF NOT EXISTS fotos (
     ln INTEGER, seq INTEGER, url_vga TEXT, url_hd TEXT, arquivo TEXT,
     PRIMARY KEY (ln, seq)
 );
+CREATE TABLE IF NOT EXISTS anotacoes (
+    ln INTEGER, seq INTEGER, dados TEXT, atualizado_em TEXT,
+    PRIMARY KEY (ln, seq)
+);
 CREATE TABLE IF NOT EXISTS favoritos (
     ln INTEGER PRIMARY KEY,
     criado_em TEXT,

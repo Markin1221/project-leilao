@@ -203,13 +203,57 @@ def moto(mid):
                            pago_leilao=(m["valor_arremate"] or 0) + taxa, taxa_leilao=taxa)
 
 
+TIPOS_GASTO = ["Peças", "Mão de obra", "Documentação", "Vistoria", "Débitos (IPVA, multas)", "Frete / guincho",
+               "Limpeza / estética", "Anúncio", "Combustível", "Leilao", "Outro"]
+app.jinja_env.globals["TIPOS_GASTO"] = TIPOS_GASTO
+
+
 @app.route("/motos/<int:mid>/gasto", methods=["POST"])
 def gasto_novo(mid):
     f = request.form
+    valor = parse_br(f.get("valor"))
+    if valor:
+        with conectar() as con:
+            con.execute("INSERT INTO gastos (moto_id, data, tipo, descricao, valor) VALUES (?,?,?,?,?)",
+                        (mid, f.get("data") or hoje(), f.get("tipo"), f.get("descricao"), valor))
+    volta = f.get("volta")
+    return redirect(volta if volta and volta.startswith("/") else url_for("moto", mid=mid))
+
+
+@app.route("/gastos", methods=["GET", "POST"])
+def gastos():
+    if request.method == "POST":  # novo gasto escolhendo o veiculo
+        f = request.form
+        mid, valor = f.get("moto_id", type=int), parse_br(f.get("valor"))
+        if not mid or not valor:
+            return redirect(url_for("gastos", erro="Escolha o veículo e informe o valor."))
+        with conectar() as con:
+            con.execute("INSERT INTO gastos (moto_id, data, tipo, descricao, valor) VALUES (?,?,?,?,?)",
+                        (mid, f.get("data") or hoje(), f.get("tipo"), f.get("descricao"), valor))
+        return redirect(url_for("gastos", v=f.get("filtro_v") or None, msg="Gasto lançado.", ult=mid))
+    a = request.args
+    where, args = ["1=1"], []
+    if a.get("v"):
+        where.append("g.moto_id=?"); args.append(a.get("v", type=int))
+    if a.get("tipo"):
+        where.append("g.tipo=?"); args.append(a["tipo"])
+    if a.get("de"):
+        where.append("g.data>=?"); args.append(a["de"])
+    if a.get("ate"):
+        where.append("g.data<=?"); args.append(a["ate"])
     with conectar() as con:
-        con.execute("INSERT INTO gastos (moto_id, data, tipo, descricao, valor) VALUES (?,?,?,?,?)",
-                    (mid, f.get("data") or hoje(), f.get("tipo"), f.get("descricao"), parse_br(f.get("valor"))))
-    return redirect(url_for("moto", mid=mid))
+        veiculos = [resumo_moto(con, m) for m in con.execute(
+            "SELECT * FROM motos ORDER BY valor_venda IS NOT NULL, data_compra DESC")]
+        linhas = con.execute(f"""SELECT g.*, m.descricao AS veiculo, m.ano FROM gastos g JOIN motos m ON m.id=g.moto_id
+                                 WHERE {' AND '.join(where)} ORDER BY g.data DESC, g.id DESC""", args).fetchall()
+        por_tipo = con.execute(f"""SELECT g.tipo, SUM(g.valor) total, COUNT(*) n FROM gastos g
+                                   WHERE {' AND '.join(where)} GROUP BY g.tipo ORDER BY total DESC""", args).fetchall()
+    mes = date.today().isoformat()[:7]
+    tot = {"total": sum(l["valor"] for l in linhas), "n": len(linhas),
+           "mes": sum(l["valor"] for l in linhas if (l["data"] or "").startswith(mes))}
+    return render_template("gastos.html", veiculos=veiculos, linhas=linhas, por_tipo=por_tipo, tot=tot, a=a,
+                           hoje=hoje(), msg=a.get("msg"), erro=a.get("erro"),
+                           escolhido=a.get("ult", type=int) or a.get("v", type=int))
 
 
 @app.route("/gastos/<int:gid>/remover", methods=["POST"])
@@ -217,6 +261,9 @@ def gasto_remover(gid):
     with conectar() as con:
         row = con.execute("SELECT moto_id FROM gastos WHERE id=?", (gid,)).fetchone()
         con.execute("DELETE FROM gastos WHERE id=?", (gid,))
+    volta = request.form.get("volta")
+    if volta and volta.startswith("/"):
+        return redirect(volta)
     return redirect(url_for("moto", mid=row["moto_id"]) if row else url_for("painel"))
 
 
@@ -626,6 +673,30 @@ def favoritos_conferir():
     except Exception as e:
         return redirect(url_for("favoritos", erro=f"Não consegui conferir: {e}"))
     return redirect(url_for("favoritos", msg="Favoritos conferidos agora."))
+
+
+# ---------------- Desenhos nas fotos ----------------
+@app.route("/api/anotacoes/<int:ln>")
+def api_anotacoes(ln):
+    import json as _json
+    with conectar() as con:
+        rows = con.execute("SELECT seq, dados FROM anotacoes WHERE ln=?", (ln,)).fetchall()
+    return jsonify({str(r["seq"]): _json.loads(r["dados"]) for r in rows})
+
+
+@app.route("/api/anotacoes/<int:ln>/<int:seq>", methods=["POST"])
+def api_anotacoes_salvar(ln, seq):
+    import json as _json
+    tracos = request.get_json(silent=True)
+    if not isinstance(tracos, list) or len(_json.dumps(tracos)) > 2_000_000:
+        return jsonify({"ok": False, "erro": "desenho inválido"}), 400
+    with conectar() as con:
+        if tracos:
+            con.execute("INSERT OR REPLACE INTO anotacoes (ln, seq, dados, atualizado_em) VALUES (?,?,?,?)",
+                        (ln, seq, _json.dumps(tracos), date.today().isoformat()))
+        else:
+            con.execute("DELETE FROM anotacoes WHERE ln=? AND seq=?", (ln, seq))
+    return jsonify({"ok": True})
 
 
 # ---- FIPE (o navegador pede, o servidor busca e guarda em cache) ----
