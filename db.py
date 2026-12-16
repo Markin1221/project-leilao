@@ -114,6 +114,16 @@ def iniciar():
                 con.execute(f"ALTER TABLE lotes_leilao ADD COLUMN {col} {tipo}")
         if "km_atual" not in {r[1] for r in con.execute("PRAGMA table_info(motos)")}:
             con.execute("ALTER TABLE motos ADD COLUMN km_atual INTEGER")
+        cols_m = {r[1] for r in con.execute("PRAGMA table_info(manutencoes)")}
+        if "intervalo_km" not in cols_m:  # guarda o intervalo e os meses, para a edicao nao perder
+            con.execute("ALTER TABLE manutencoes ADD COLUMN intervalo_km INTEGER")
+            con.execute("ALTER TABLE manutencoes ADD COLUMN meses INTEGER")
+            con.execute("""UPDATE manutencoes SET intervalo_km = proxima_km - km
+                           WHERE proxima_km IS NOT NULL AND km IS NOT NULL""")
+            con.execute("""UPDATE manutencoes SET meses =
+                             (CAST(substr(proxima_data,1,4) AS INT) - CAST(substr(data,1,4) AS INT)) * 12
+                             + CAST(substr(proxima_data,6,2) AS INT) - CAST(substr(data,6,2) AS INT)
+                           WHERE proxima_data IS NOT NULL AND data IS NOT NULL""")
         # lotes gravados antes de salvar o tipo: o robo so pegava motos nessa epoca
         con.execute("""UPDATE lotes_leilao SET tipo_veiculo='Motos'
                        WHERE tipo_veiculo IS NULL AND data_leilao <= '2026-11-06'""")

@@ -777,18 +777,39 @@ def situacao_manutencao(con, m):
     return {"km_atual": km_atual, "itens": itens, "historico": regs}
 
 
-def _salvar_manutencao(con, mid, f, mid_antigo=None, existente=None):
-    """Cria ou atualiza um registro de manutencao (e o gasto ligado a ele)."""
+def _salvar_manutencao(con, mid, f, existente=None):
+    """Cria ou atualiza um registro de manutencao (e o gasto ligado a ele).
+    Na edicao, campo deixado em branco mantem o valor que ja estava salvo."""
     from dateutil_relativa import somar_meses
-    servico = (f.get("servico_outro") or "").strip() if f.get("servico") == "Outro" else f.get("servico")
-    km = f.get("km", type=int) if (f.get("km") or "").strip() else None
-    intervalo = f.get("intervalo", type=int) if (f.get("intervalo") or "").strip() else None
-    meses = f.get("meses", type=int) if (f.get("meses") or "").strip() else None
-    data = f.get("data") or hoje()
+    e = dict(existente) if existente else {}
+
+    def campo(nome, conv=str):
+        v = (f.get(nome) or "").strip()
+        if not v:
+            return e.get(nome)
+        try:
+            return conv(v)
+        except ValueError:
+            return e.get(nome)
+
+    inteiro = lambda v: int(str(v).replace(".", "").replace(",", ""))
+    if f.get("servico") == "Outro":
+        servico = (f.get("servico_outro") or "").strip() or e.get("servico")
+    else:
+        servico = f.get("servico") or e.get("servico")
+    data = campo("data") or hoje()
+    km = campo("km", inteiro)
+    intervalo = campo("intervalo", inteiro)
+    if intervalo is None and existente is not None:
+        intervalo = e.get("intervalo_km")
+    meses = campo("meses", inteiro)
+    obs = campo("obs")
+    valor = parse_br(f.get("valor")) if (f.get("valor") or "").strip() else e.get("valor")
     proxima_km = km + intervalo if (km is not None and intervalo) else None
     proxima_data = somar_meses(data, meses) if meses else None
-    valor = parse_br(f.get("valor")) or None
-    gasto_id = existente["gasto_id"] if existente else None
+    if not meses and e.get("proxima_data") and data == e.get("data"):
+        proxima_data = e["proxima_data"]  # prazo antigo sem meses guardados: mantem
+    gasto_id = e.get("gasto_id")
     desc = f"{servico}" + (f" ({km:,} km)".replace(",", ".") if km is not None else "")
     if valor:
         if gasto_id and con.execute("SELECT 1 FROM gastos WHERE id=?", (gasto_id,)).fetchone():
@@ -797,16 +818,13 @@ def _salvar_manutencao(con, mid, f, mid_antigo=None, existente=None):
         else:
             gasto_id = con.execute("INSERT INTO gastos (moto_id, data, tipo, descricao, valor) VALUES (?,?,?,?,?)",
                                    (mid, data, "Manutenção", desc, valor)).lastrowid
-    elif gasto_id:
-        con.execute("DELETE FROM gastos WHERE id=?", (gasto_id,))
-        gasto_id = None
-    campos = (mid, servico, data, km, proxima_km, proxima_data, valor, gasto_id, f.get("obs") or None)
+    campos = (mid, servico, data, km, proxima_km, proxima_data, valor, gasto_id, obs, intervalo, meses)
     if existente:
         con.execute("""UPDATE manutencoes SET moto_id=?, servico=?, data=?, km=?, proxima_km=?, proxima_data=?,
-                       valor=?, gasto_id=?, obs=? WHERE id=?""", campos + (existente["id"],))
+                       valor=?, gasto_id=?, obs=?, intervalo_km=?, meses=? WHERE id=?""", campos + (e["id"],))
     else:
-        con.execute("""INSERT INTO manutencoes (moto_id, servico, data, km, proxima_km, proxima_data, valor, gasto_id, obs)
-                       VALUES (?,?,?,?,?,?,?,?,?)""", campos)
+        con.execute("""INSERT INTO manutencoes (moto_id, servico, data, km, proxima_km, proxima_data, valor, gasto_id,
+                       obs, intervalo_km, meses) VALUES (?,?,?,?,?,?,?,?,?,?,?)""", campos)
     if km is not None:  # o km do veiculo nunca volta para tras
         con.execute("UPDATE motos SET km_atual=MAX(COALESCE(km_atual,0), ?) WHERE id=?", (km, mid))
 

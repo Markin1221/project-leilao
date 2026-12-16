@@ -7,7 +7,7 @@
 <div class="cabeca"><h1>Editar manutenção</h1><p class="sub">{{ m.descricao|nome }} {{ m.ano or '' }}</p></div>
 <div class="painel" style="max-width:900px">
   {{ form_manutencao(url_for('manutencao_editar', id=r.id), r, false, none, r.data) }}
-  <p class="nota" style="margin-top:10px">Se tiver valor, o gasto ligado é atualizado junto. Apagando o valor, o gasto some.</p>
+  <p class="nota" style="margin-top:10px">Só o que você mudar é alterado: campo deixado em branco mantém o que já estava salvo. Se tiver valor, o gasto ligado é atualizado junto.</p>
 </div>
 {% endblock %}
 {% block scripts %}{{ script_manutencao() }}{% endblock %}
