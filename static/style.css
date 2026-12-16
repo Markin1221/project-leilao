@@ -346,3 +346,29 @@ main{min-width:0}.area{min-width:0}.painel{min-width:0}
 .estrela-on .ic{color:var(--lote);fill:var(--lote)}
 .tile.fav>a.tile-nome{margin:12px 14px 0}
 .tile.fav .st{white-space:normal}
+
+/* ===== carrossel de fotos ===== */
+.galeria a[data-foto]{cursor:zoom-in}
+.carrossel{width:min(1200px,96vw);max-width:none;height:min(860px,94vh);max-height:none;padding:0;border:1px solid var(--borda-2);border-radius:var(--raio-l);
+  background:#070B15;color:var(--texto);display:none;flex-direction:column;overflow:hidden}
+.carrossel[open]{display:flex}
+.carrossel::backdrop{background:#000c;backdrop-filter:blur(3px)}
+.car-topo{display:flex;align-items:center;gap:16px;padding:10px 12px 10px 18px;border-bottom:1px solid var(--borda)}
+.car-topo span{font:600 .9rem var(--mono);color:var(--apagado)}
+.car-topo a{margin-left:auto;font-size:.88rem}
+.car-x{min-height:36px;width:36px;padding:0;font-size:1.5rem;line-height:1;background:var(--sup-2);border:1px solid var(--borda-2)}
+.car-x:hover{background:var(--sup-3)}
+.car-palco{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:12px 64px}
+.car-palco img{width:100%;height:100%;object-fit:contain;border-radius:var(--raio-s);user-select:none}
+.car-nav{position:absolute;top:50%;transform:translateY(-50%);width:46px;height:46px;min-height:0;padding:0;border-radius:999px;
+  background:#111A2Ecc;border:1px solid var(--borda-2)}
+.car-nav:hover{background:var(--primaria)}
+.car-nav .ic{width:22px;height:22px}
+.car-nav.ant{left:10px}.car-nav.ant .ic{transform:rotate(180deg)}
+.car-nav.prox{right:10px}
+.car-miniaturas{display:flex;gap:6px;padding:10px 12px;overflow-x:auto;border-top:1px solid var(--borda);scrollbar-width:thin}
+.car-miniaturas button{flex:0 0 auto;width:86px;height:64px;min-height:0;padding:0;border-radius:6px;overflow:hidden;background:none;border:2px solid transparent;opacity:.55}
+.car-miniaturas button:hover{opacity:.9;background:none}
+.car-miniaturas button[aria-current]{border-color:var(--primaria-h);opacity:1}
+.car-miniaturas img{width:100%;height:100%;object-fit:cover;display:block}
+@media (max-width:820px){.car-palco{padding:8px}.car-nav{width:40px;height:40px}.car-miniaturas button{width:64px;height:48px}}

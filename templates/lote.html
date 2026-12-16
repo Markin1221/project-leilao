@@ -1,6 +1,55 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icone %}
 {% block titulo %}{{ l.descricao|nome }}{% endblock %}
+
+{% block scripts %}
+<dialog class="carrossel" id="carrossel" aria-label="Fotos do veículo">
+  <div class="car-topo">
+    <span id="car-cont">1 / 1</span>
+    <a id="car-hd" href="#" target="_blank" rel="noopener">Alta resolução</a>
+    <button type="button" class="car-x" id="car-fechar" aria-label="Fechar">×</button>
+  </div>
+  <div class="car-palco">
+    <button type="button" class="car-nav ant" id="car-ant" aria-label="Foto anterior"><svg class="ic" aria-hidden="true"><use href="#i-seta"/></svg></button>
+    <img id="car-img" alt="">
+    <button type="button" class="car-nav prox" id="car-prox" aria-label="Próxima foto"><svg class="ic" aria-hidden="true"><use href="#i-seta"/></svg></button>
+  </div>
+  <div class="car-miniaturas" id="car-minis"></div>
+</dialog>
+<script>
+(() => {
+  const links = [...document.querySelectorAll('.galeria a[data-foto]')];
+  if (!links.length) return;
+  const dlg = document.getElementById('carrossel'), img = document.getElementById('car-img');
+  const cont = document.getElementById('car-cont'), hd = document.getElementById('car-hd'), minis = document.getElementById('car-minis');
+  let atual = 0;
+  minis.innerHTML = links.map((a, i) => `<button type="button" data-i="${i}" aria-label="Foto ${i + 1}"><img src="${a.dataset.src}" alt="" loading="lazy"></button>`).join('');
+  function mostra(i) {
+    atual = (i + links.length) % links.length;
+    const a = links[atual];
+    img.src = a.dataset.src; img.alt = `Foto ${atual + 1} de ${links.length}`;
+    hd.href = a.dataset.hd; cont.textContent = `${atual + 1} / ${links.length}`;
+    minis.querySelectorAll('button').forEach((b, j) => b.toggleAttribute('aria-current', j === atual));
+    minis.children[atual].scrollIntoView({block: 'nearest', inline: 'center'});
+    // pre-carrega a vizinha
+    [atual + 1, atual - 1].forEach(k => { const v = links[(k + links.length) % links.length]; new Image().src = v.dataset.src; });
+  }
+  links.forEach((a, i) => a.addEventListener('click', e => { e.preventDefault(); mostra(i); dlg.showModal(); }));
+  document.getElementById('car-ant').onclick = () => mostra(atual - 1);
+  document.getElementById('car-prox').onclick = () => mostra(atual + 1);
+  document.getElementById('car-fechar').onclick = () => dlg.close();
+  minis.onclick = e => { const b = e.target.closest('button'); if (b) mostra(+b.dataset.i); };
+  dlg.addEventListener('click', e => { if (e.target === dlg || e.target.classList.contains('car-palco')) dlg.close(); });
+  dlg.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); mostra(atual - 1); }
+    if (e.key === 'ArrowRight') { e.preventDefault(); mostra(atual + 1); }
+  });
+  let x0 = null;
+  img.addEventListener('touchstart', e => x0 = e.touches[0].clientX, {passive: true});
+  img.addEventListener('touchend', e => { if (x0 === null) return; const d = e.changedTouches[0].clientX - x0; if (Math.abs(d) > 40) mostra(atual + (d < 0 ? 1 : -1)); x0 = null; });
+})();
+</script>
+{% endblock %}
 {% block conteudo %}
 {% set r = an.r %}
 <a class="voltar" href="javascript:history.back()">Voltar</a>
@@ -10,7 +59,7 @@
     <div class="galeria">
       {% for f in fotos %}
       {% set src = url_for('foto', arq=f.arquivo) if f.arquivo else f.url_vga %}
-      <a href="{{ f.url_hd or src }}" target="_blank" rel="noopener"><img src="{{ src }}" alt="Foto {{ f.seq }}" loading="lazy"></a>
+      <a href="{{ f.url_hd or src }}" target="_blank" rel="noopener" data-foto="{{ loop.index0 }}" data-src="{{ src }}" data-hd="{{ f.url_hd or src }}" aria-label="Abrir foto {{ loop.index }} de {{ fotos|length }}"><img src="{{ src }}" alt="Foto {{ f.seq }}" loading="lazy"></a>
       {% endfor %}
     </div>
     {% elif l.foto %}
