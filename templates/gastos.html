@@ -65,7 +65,8 @@
   {% for g in linhas %}
   <tr><td>{{ g.data|data_br }}</td><td><a href="{{ url_for('moto', mid=g.moto_id) }}">{{ g.veiculo|nome }}</a></td><td>{{ 'Leilão' if g.tipo == 'Leilao' else g.tipo }}</td>
     <td>{{ g.descricao or '' }}</td><td class="dir">{{ g.valor|brl }}</td>
-    <td class="dir"><form method="post" action="{{ url_for('gasto_remover', gid=g.id) }}" onsubmit="return confirm('Remover este gasto?')">
+    <td class="dir acoes-linha"><a class="botao claro mini-btn" href="{{ url_for('gasto_editar', gid=g.id, volta=request.full_path) }}" aria-label="Editar gasto">{{ icone('lapis') }}Editar</a>
+      <form method="post" action="{{ url_for('gasto_remover', gid=g.id) }}" onsubmit="return confirm('Remover este gasto?')">
       <input type="hidden" name="volta" value="{{ request.full_path }}"><button class="x" aria-label="Remover gasto">{{ icone('lixo') }}</button></form></td></tr>
   {% else %}
   <tr><td colspan="6" class="apagado">Nenhum gasto com esses filtros.</td></tr>

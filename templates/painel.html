@@ -33,6 +33,20 @@
   </div>
 </div>
 
+{% if alertas %}
+<h2>Manutenção</h2>
+<div class="manut-grade">
+  {% for a in alertas %}
+  <a class="manut-card {{ a.status }}" href="{{ url_for('moto', mid=a.m.id) }}#manutencao" style="text-decoration:none;color:inherit">
+    <div class="mc-topo"><b>{{ a.r.servico }}</b><span class="selo {{ 'neg-s' if a.status == 'vencida' else 'esp' }}">{{ 'Vencida' if a.status == 'vencida' else 'Perto' }}</span></div>
+    <p>{{ a.m.descricao|nome }}</p>
+    {% if a.falta_km is not none %}<p class="mc-falta {{ 'neg' if a.falta_km <= 0 }}">{{ ('Passou ' ~ ((-a.falta_km)|int_br) ~ ' km') if a.falta_km <= 0 else ('Faltam ' ~ (a.falta_km|int_br) ~ ' km') }} · trocar com {{ a.r.proxima_km|int_br }} km</p>{% endif %}
+    {% if a.r.proxima_data %}<p class="mc-falta">Prazo {{ a.r.proxima_data|data_br }}</p>{% endif %}
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+
 <h2>Em estoque</h2>
 {% if estoque %}
 <div class="lista">

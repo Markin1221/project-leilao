@@ -74,8 +74,14 @@ def painel():
     mercado30 = {"lotes": merc[0] or 0, "vendidos": merc[1] or 0,
                  "taxa": (merc[1] or 0) / ((merc[1] or 0) + (merc[2] or 0)) if (merc[1] or merc[2]) else None,
                  "mediana": pcts[len(pcts) // 2] if pcts else None}
+    alertas = []
+    with conectar() as con:
+        for mo in estoque:
+            for it in situacao_manutencao(con, mo)["itens"]:
+                if it["status"] in ("vencida", "perto"):
+                    alertas.append({"m": mo, **it})
     return render_template("painel.html", estoque=estoque, vendidas=vendidas, t=totais,
-                           proximos=prox, m30=mercado30, met=modelo.metricas())
+                           proximos=prox, m30=mercado30, met=modelo.metricas(), alertas=alertas)
 
 
 @app.route("/calculadora", methods=["GET", "POST"])
@@ -157,7 +163,7 @@ def moto_compra(mid):
         con.execute("UPDATE motos SET valor_arremate=? WHERE id=?", (lance, mid))
         if total:
             gravar_pago_leilao(con, mid, lance, total, m["data_compra"] if m else hoje())
-    return redirect(url_for("moto", mid=mid))
+    return redirect(url_for("moto", mid=mid) + "#venda")
 
 
 @app.route("/motos/nova", methods=["POST"])
@@ -199,11 +205,14 @@ def moto(mid):
         r = resumo_moto(con, m)
         taxa = con.execute("SELECT COALESCE(SUM(valor),0) FROM gastos WHERE moto_id=? AND tipo='Leilao'",
                            (mid,)).fetchone()[0]
+        manut = situacao_manutencao(con, m)
+        carro = eh_carro(con, m)
     return render_template("moto.html", m=r, gastos=gastos, hoje=hoje(),
-                           pago_leilao=(m["valor_arremate"] or 0) + taxa, taxa_leilao=taxa)
+                           pago_leilao=(m["valor_arremate"] or 0) + taxa, taxa_leilao=taxa,
+                           manut=manut, carro=carro, erro=request.args.get("erro"))
 
 
-TIPOS_GASTO = ["Peças", "Mão de obra", "Documentação", "Vistoria", "Débitos (IPVA, multas)", "Frete / guincho",
+TIPOS_GASTO = ["Manutenção", "Peças", "Mão de obra", "Documentação", "Vistoria", "Débitos (IPVA, multas)", "Frete / guincho",
                "Limpeza / estética", "Anúncio", "Combustível", "Leilao", "Outro"]
 app.jinja_env.globals["TIPOS_GASTO"] = TIPOS_GASTO
 
@@ -256,6 +265,26 @@ def gastos():
                            escolhido=a.get("ult", type=int) or a.get("v", type=int))
 
 
+@app.route("/gastos/<int:gid>/editar", methods=["GET", "POST"])
+def gasto_editar(gid):
+    volta = request.values.get("volta")
+    volta = volta if volta and volta.startswith("/") else None
+    with conectar() as con:
+        g = con.execute("SELECT * FROM gastos WHERE id=?", (gid,)).fetchone()
+        if not g:
+            return redirect(volta or url_for("gastos", erro="Gasto não encontrado."))
+        if request.method == "POST":
+            f = request.form
+            valor = parse_br(f.get("valor"))
+            if not valor or not f.get("moto_id", type=int):
+                return redirect(url_for("gasto_editar", gid=gid, volta=volta, erro="Informe o veículo e o valor."))
+            con.execute("UPDATE gastos SET moto_id=?, data=?, tipo=?, descricao=?, valor=? WHERE id=?",
+                        (f.get("moto_id", type=int), f.get("data") or g["data"], f.get("tipo"), f.get("descricao"), valor, gid))
+            return redirect(volta or url_for("gastos", msg="Gasto atualizado."))
+        veiculos = con.execute("SELECT id, descricao, ano, valor_venda FROM motos ORDER BY data_compra DESC").fetchall()
+    return render_template("gasto_editar.html", g=g, veiculos=veiculos, volta=volta, erro=request.args.get("erro"))
+
+
 @app.route("/gastos/<int:gid>/remover", methods=["POST"])
 def gasto_remover(gid):
     with conectar() as con:
@@ -277,7 +306,7 @@ def moto_venda(mid):
                         (parse_br(valor), f.get("data_venda") or hoje(), mid))
         else:  # desfazer venda
             con.execute("UPDATE motos SET valor_venda=NULL, data_venda=NULL WHERE id=?", (mid,))
-    return redirect(url_for("moto", mid=mid))
+    return redirect(url_for("moto", mid=mid) + "#venda")
 
 
 @app.route("/motos/<int:mid>/remover", methods=["POST"])
@@ -697,6 +726,131 @@ def api_anotacoes_salvar(ln, seq):
         else:
             con.execute("DELETE FROM anotacoes WHERE ln=? AND seq=?", (ln, seq))
     return jsonify({"ok": True})
+
+
+# ---------------- Manutencao (troca de oleo etc.) ----------------
+# intervalo sugerido: (km moto, km carro, meses). Sao so sugestoes; o valor vai editavel no formulario.
+SERVICOS = {
+    "Troca de óleo": (1500, 10000, 6), "Filtro de óleo": (3000, 10000, 12), "Filtro de ar": (6000, 15000, 12),
+    "Lubrificar corrente": (500, None, None), "Relação (corrente, coroa e pinhão)": (15000, None, None),
+    "Pastilhas de freio": (8000, 20000, None), "Fluido de freio": (None, 20000, 24), "Velas": (8000, 30000, None),
+    "Pneu dianteiro": (15000, 40000, None), "Pneu traseiro": (10000, 40000, None),
+    "Correia dentada": (None, 50000, 48), "Fluido de arrefecimento": (None, 40000, 24),
+    "Bateria": (None, None, 24), "Revisão geral": (5000, 10000, 12),
+}
+app.jinja_env.globals["SERVICOS"] = SERVICOS
+
+
+def eh_carro(con, m):
+    if m["lote"]:
+        l = con.execute("SELECT tipo_veiculo FROM lotes_leilao WHERE ln=?", (m["lote"],)).fetchone()
+        if l and l["tipo_veiculo"]:
+            return l["tipo_veiculo"] != "Motos"
+    return False
+
+
+def situacao_manutencao(con, m):
+    """Ultimo registro de cada servico, km atual e quanto falta para a proxima troca."""
+    regs = con.execute("SELECT * FROM manutencoes WHERE moto_id=? ORDER BY data DESC, km DESC, id DESC",
+                       (m["id"],)).fetchall()
+    km_atual = max([m["km_atual"] or 0] + [r["km"] or 0 for r in regs]) or None
+    vistos, itens = set(), []
+    for r in regs:
+        if r["servico"] in vistos:
+            continue
+        vistos.add(r["servico"])
+        falta_km = (r["proxima_km"] - km_atual) if (r["proxima_km"] and km_atual is not None) else None
+        falta_dias = (date.fromisoformat(r["proxima_data"]) - date.today()).days if r["proxima_data"] else None
+        intervalo = (r["proxima_km"] - r["km"]) if (r["proxima_km"] and r["km"] is not None) else None
+        if (falta_km is not None and falta_km <= 0) or (falta_dias is not None and falta_dias <= 0):
+            status = "vencida"
+        elif (falta_km is not None and falta_km <= max(300, (intervalo or 0) * 0.15)) or \
+                (falta_dias is not None and falta_dias <= 20):
+            status = "perto"
+        elif falta_km is None and falta_dias is None:
+            status = "sem"
+        else:
+            status = "ok"
+        itens.append({"r": r, "falta_km": falta_km, "falta_dias": falta_dias, "status": status})
+    ordem = {"vencida": 0, "perto": 1, "ok": 2, "sem": 3}
+    itens.sort(key=lambda x: (ordem[x["status"]], x["falta_km"] if x["falta_km"] is not None else 1e9))
+    return {"km_atual": km_atual, "itens": itens, "historico": regs}
+
+
+def _salvar_manutencao(con, mid, f, mid_antigo=None, existente=None):
+    """Cria ou atualiza um registro de manutencao (e o gasto ligado a ele)."""
+    from dateutil_relativa import somar_meses
+    servico = (f.get("servico_outro") or "").strip() if f.get("servico") == "Outro" else f.get("servico")
+    km = f.get("km", type=int) if (f.get("km") or "").strip() else None
+    intervalo = f.get("intervalo", type=int) if (f.get("intervalo") or "").strip() else None
+    meses = f.get("meses", type=int) if (f.get("meses") or "").strip() else None
+    data = f.get("data") or hoje()
+    proxima_km = km + intervalo if (km is not None and intervalo) else None
+    proxima_data = somar_meses(data, meses) if meses else None
+    valor = parse_br(f.get("valor")) or None
+    gasto_id = existente["gasto_id"] if existente else None
+    desc = f"{servico}" + (f" ({km:,} km)".replace(",", ".") if km is not None else "")
+    if valor:
+        if gasto_id and con.execute("SELECT 1 FROM gastos WHERE id=?", (gasto_id,)).fetchone():
+            con.execute("UPDATE gastos SET moto_id=?, data=?, descricao=?, valor=? WHERE id=?",
+                        (mid, data, desc, valor, gasto_id))
+        else:
+            gasto_id = con.execute("INSERT INTO gastos (moto_id, data, tipo, descricao, valor) VALUES (?,?,?,?,?)",
+                                   (mid, data, "Manutenção", desc, valor)).lastrowid
+    elif gasto_id:
+        con.execute("DELETE FROM gastos WHERE id=?", (gasto_id,))
+        gasto_id = None
+    campos = (mid, servico, data, km, proxima_km, proxima_data, valor, gasto_id, f.get("obs") or None)
+    if existente:
+        con.execute("""UPDATE manutencoes SET moto_id=?, servico=?, data=?, km=?, proxima_km=?, proxima_data=?,
+                       valor=?, gasto_id=?, obs=? WHERE id=?""", campos + (existente["id"],))
+    else:
+        con.execute("""INSERT INTO manutencoes (moto_id, servico, data, km, proxima_km, proxima_data, valor, gasto_id, obs)
+                       VALUES (?,?,?,?,?,?,?,?,?)""", campos)
+    if km is not None:  # o km do veiculo nunca volta para tras
+        con.execute("UPDATE motos SET km_atual=MAX(COALESCE(km_atual,0), ?) WHERE id=?", (km, mid))
+
+
+@app.route("/motos/<int:mid>/manutencao", methods=["POST"])
+def manutencao_nova(mid):
+    if not (request.form.get("servico") and (request.form.get("servico") != "Outro" or request.form.get("servico_outro"))):
+        return redirect(url_for("moto", mid=mid, erro="Escolha o serviço.") + "#manutencao")
+    with conectar() as con:
+        _salvar_manutencao(con, mid, request.form)
+    return redirect(url_for("moto", mid=mid) + "#manutencao")
+
+
+@app.route("/manutencoes/<int:id>/editar", methods=["GET", "POST"])
+def manutencao_editar(id):
+    with conectar() as con:
+        r = con.execute("SELECT * FROM manutencoes WHERE id=?", (id,)).fetchone()
+        if not r:
+            return redirect(url_for("painel"))
+        if request.method == "POST":
+            _salvar_manutencao(con, r["moto_id"], request.form, existente=r)
+            return redirect(url_for("moto", mid=r["moto_id"]) + "#manutencao")
+        m = con.execute("SELECT * FROM motos WHERE id=?", (r["moto_id"],)).fetchone()
+    return render_template("manutencao_editar.html", r=r, m=m)
+
+
+@app.route("/manutencoes/<int:id>/remover", methods=["POST"])
+def manutencao_remover(id):
+    with conectar() as con:
+        r = con.execute("SELECT * FROM manutencoes WHERE id=?", (id,)).fetchone()
+        if not r:
+            return redirect(url_for("painel"))
+        if r["gasto_id"] and request.form.get("com_gasto"):
+            con.execute("DELETE FROM gastos WHERE id=?", (r["gasto_id"],))
+        con.execute("DELETE FROM manutencoes WHERE id=?", (id,))
+    return redirect(url_for("moto", mid=r["moto_id"]) + "#manutencao")
+
+
+@app.route("/motos/<int:mid>/km", methods=["POST"])
+def moto_km(mid):
+    km = request.form.get("km_atual", type=int)
+    with conectar() as con:
+        con.execute("UPDATE motos SET km_atual=? WHERE id=?", (km, mid))
+    return redirect(url_for("moto", mid=mid) + "#manutencao")
 
 
 # ---- FIPE (o navegador pede, o servidor busca e guarda em cache) ----

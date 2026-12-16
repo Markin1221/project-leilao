@@ -1,60 +1,172 @@
 {% extends "base.html" %}
-{% block titulo %}{{ m.descricao }}{% endblock %}
+{% from "_macros.html" import icone %}
+{% from "_manut_form.html" import form_manutencao, script_manutencao %}
+{% block titulo %}{{ m.descricao|nome }}{% endblock %}
 {% block conteudo %}
-<h1>{{ m.descricao }} {{ m.ano or '' }}</h1>
-<p class="sub">{{ m.categoria_nome }}{% if m.lote %}, lote {{ m.lote }}{% endif %}{% if m.placa %}, placa {{ m.placa }}{% endif %}. Comprada em {{ m.data_compra[8:10] }}/{{ m.data_compra[5:7] }}, {{ m.dias }} dias.</p>
-
-<div class="cards">
-  <div class="card"><small>Lance</small><b>{{ m.valor_arremate|brl }}</b></div>
-  <div class="card"><small>Pago à Copart</small><b>{{ pago_leilao|brl }}</b><small>comissão e taxas {{ taxa_leilao|brl }}</small></div>
-  <div class="card"><small>Gastos</small><b>{{ m.gastos|brl }}</b></div>
-  <div class="card"><small>Custo total</small><b>{{ m.custo|brl }}</b></div>
-  {% if m.lucro is not none %}
-  <div class="card"><small>Lucro</small><b class="{{ 'pos' if m.lucro >= 0 else 'neg' }}">{{ m.lucro|brl }}</b></div>
-  {% else %}
-  <div class="card"><small>Lucro se vender no alvo</small><b class="{{ 'pos' if m.revenda_alvo - m.custo >= 0 else 'neg' }}">{{ (m.revenda_alvo - m.custo)|brl }}</b></div>
-  {% endif %}
+{% set vencidas = manut.itens|selectattr('status', 'equalto', 'vencida')|list|length %}
+{% set perto = manut.itens|selectattr('status', 'equalto', 'perto')|list|length %}
+<a class="voltar" href="{{ url_for('painel') }}">Painel</a>
+<div class="cabeca">
+  <h1>{{ m.descricao|nome }} {{ m.ano or '' }}</h1>
+  <p class="sub">{{ m.categoria_nome }}{% if m.placa %}, placa {{ m.placa }}{% endif %}. Comprada em {{ m.data_compra|data_br }}, há {{ m.dias }} dias{% if manut.km_atual %}, {{ manut.km_atual|int_br }} km{% endif %}.</p>
 </div>
 
-<details class="fipe" style="margin-top:16px">
-  <summary>Corrigir lance e total pago</summary>
-  <form method="post" action="{{ url_for('moto_compra', mid=m.id) }}" class="linha">
-    <label class="mini">Valor do lance<input name="lance" inputmode="decimal" value="{{ ('%.2f'|format(m.valor_arremate or 0)).replace('.', ',') }}"></label>
-    <label class="mini">Total pago à Copart<input name="total" inputmode="decimal" value="{{ ('%.2f'|format(pago_leilao)).replace('.', ',') }}"></label>
-    <button>Salvar</button>
-  </form>
-  <p class="nota">A diferença vira o gasto "Comissão e taxas do leilão".</p>
-</details>
-
-<h2 style="display:flex;justify-content:space-between;align-items:center">Gastos <a class="botao claro" style="font-size:.85rem" href="{{ url_for('gastos', v=m.id) }}">Ver na aba Gastos</a></h2>
-<table>
-  <tr><th>Data</th><th>Tipo</th><th>Descrição</th><th class="dir">Valor</th><th></th></tr>
-  {% for g in gastos %}
-  <tr><td>{{ g.data }}</td><td>{{ g.tipo }}</td><td>{{ g.descricao }}</td><td class="dir">{{ g.valor|brl }}</td>
-    <td><form method="post" action="{{ url_for('gasto_remover', gid=g.id) }}" onsubmit="return confirm('Remover gasto?')"><button class="x">✕</button></form></td></tr>
+<div class="cards">
+  <div class="card"><small>Custo total</small><b>{{ m.custo|brl100 }}</b><span class="delta">lance + gastos</span></div>
+  {% if m.lucro is not none %}
+  <div class="card"><small>Lucro</small><b class="{{ 'pos' if m.lucro >= 0 else 'neg' }}">{{ m.lucro|brl100 }}</b><span class="delta">vendida por {{ m.valor_venda|brl100 }}</span></div>
   {% else %}
-  <tr><td colspan="5" class="vazio">Nenhum gasto ainda.</td></tr>
-  {% endfor %}
-</table>
-<form method="post" action="{{ url_for('gasto_novo', mid=m.id) }}" class="linha">
-  <input type="date" name="data" value="{{ hoje }}">
-  <select name="tipo">
-    {% for t in TIPOS_GASTO %}<option>{{ t }}</option>{% endfor %}
-  </select>
-  <input name="descricao" placeholder="Descrição">
-  <input name="valor" placeholder="Valor" inputmode="decimal" required>
-  <button>Adicionar</button>
-</form>
+  <div class="card"><small>Lucro se vender no alvo</small><b class="{{ 'pos' if m.revenda_alvo - m.custo >= 0 else 'neg' }}">{{ (m.revenda_alvo - m.custo)|brl100 }}</b><span class="delta">alvo {{ m.revenda_alvo|brl100 }}</span></div>
+  {% endif %}
+  <div class="card"><small>Manutenção</small>
+    {% if vencidas %}<b class="neg">{{ vencidas }} vencida{{ 's' if vencidas > 1 }}</b>
+    {% elif perto %}<b style="color:var(--lote)">{{ perto }} perto</b>
+    {% elif manut.itens %}<b class="pos">Em dia</b>{% else %}<b class="apagado">Sem registro</b>{% endif %}
+    <span class="delta">{{ manut.itens|length }} serviço(s) acompanhado(s)</span></div>
+</div>
 
-<h2>Venda</h2>
-<form method="post" action="{{ url_for('moto_venda', mid=m.id) }}" class="linha">
-  <input type="date" name="data_venda" value="{{ m.data_venda or hoje }}">
-  <input name="valor_venda" placeholder="Valor de venda" inputmode="decimal" value="{{ '%.2f'|format(m.valor_venda) if m.valor_venda is not none else '' }}">
-  <button>{{ 'Atualizar' if m.valor_venda is not none else 'Registrar venda' }}</button>
-</form>
-<p class="sub">Deixe o valor vazio e salve para desfazer a venda.</p>
+<div class="abas abas-moto" role="tablist" aria-label="Seções">
+  <a href="#manutencao" role="tab" data-aba="manutencao">Manutenção{% if vencidas or perto %} <span class="bolha {{ 'neg-b' if vencidas }}">{{ vencidas + perto }}</span>{% endif %}</a>
+  <a href="#gastos" role="tab" data-aba="gastos">Gastos <span class="bolha">{{ gastos|length }}</span></a>
+  <a href="#venda" role="tab" data-aba="venda">Compra e venda</a>
+</div>
 
-<form method="post" action="{{ url_for('moto_remover', mid=m.id) }}" onsubmit="return confirm('Apagar esta moto e todos os gastos?')">
-  <button class="perigo">Apagar moto</button>
-</form>
+{% if erro %}<p class="aviso">{{ icone('alerta') }}{{ erro }}</p>{% endif %}
+
+{# ------------------ MANUTENCAO ------------------ #}
+<section class="aba-painel" id="aba-manutencao" role="tabpanel">
+  <div class="barra-acoes">
+    <form method="post" action="{{ url_for('moto_km', mid=m.id) }}" class="km-atual">
+      <label>Km atual<input name="km_atual" inputmode="numeric" value="{{ manut.km_atual or '' }}" placeholder="Ex.: 18500"></label>
+      <button class="claro">Atualizar</button>
+    </form>
+    <button type="button" class="abre" data-abre="nova-manut">{{ icone('mais') }}Registrar manutenção</button>
+  </div>
+  <div class="painel recolhido" id="nova-manut" hidden>
+    <div class="painel-cab"><div><h3>Registrar manutenção</h3><p>O intervalo vem sugerido pelo serviço; ajuste conforme o manual.</p></div>
+      <button type="button" class="x" data-fecha="nova-manut" aria-label="Fechar">×</button></div>
+    {{ form_manutencao(url_for('manutencao_nova', mid=m.id), none, carro, manut.km_atual, hoje) }}
+  </div>
+
+  {% if manut.itens %}
+  <div class="manut-grade">
+    {% for it in manut.itens %}{% set r = it.r %}
+    <div class="manut-card {{ it.status }}">
+      <div class="mc-topo"><b>{{ r.servico }}</b>
+        <span class="selo {{ 'neg-s' if it.status == 'vencida' else 'esp' if it.status == 'perto' else 'ok' if it.status == 'ok' else '' }}">
+          {{ {'vencida': 'Vencida', 'perto': 'Perto', 'ok': 'Em dia', 'sem': 'Sem próxima'}[it.status] }}</span></div>
+      {% if r.proxima_km %}<p class="mc-prox">Trocar com <b>{{ r.proxima_km|int_br }} km</b>
+        {% if it.falta_km is not none %}<span class="{{ 'neg' if it.falta_km <= 0 }}">· {{ ('passou ' ~ ((-it.falta_km)|int_br)) if it.falta_km <= 0 else ('faltam ' ~ (it.falta_km|int_br)) }} km</span>{% endif %}</p>{% endif %}
+      {% if r.proxima_data %}<p class="mc-falta {{ 'neg' if it.falta_dias <= 0 }}">{{ 'Prazo venceu em ' if it.falta_dias <= 0 else 'Ou até ' }}{{ r.proxima_data|data_br }}</p>{% endif %}
+      <p class="mc-ult">Feita em {{ r.data|data_br }}{% if r.km is not none %} com {{ r.km|int_br }} km{% endif %}</p>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="vazio">{{ icone('relogio', 'ic grande') }}<p>Nenhuma manutenção registrada.</p><p class="nota">Registre a troca de óleo com o km do odômetro e o sistema avisa quando chegar a hora da próxima.</p></div>
+  {% endif %}
+
+  {% if manut.historico %}
+  <details class="fipe" style="margin-top:12px">
+    <summary>Histórico ({{ manut.historico|length }})</summary>
+    <div class="tabela-rolagem" style="margin-top:10px"><table>
+      <thead><tr><th>Data</th><th>Serviço</th><th class="dir">Km</th><th class="dir">Próxima</th><th class="dir">Valor</th><th></th></tr></thead>
+      <tbody>{% for r in manut.historico %}
+      <tr><td>{{ r.data|data_br }}</td><td>{{ r.servico }}{% if r.obs %}<br><small>{{ r.obs }}</small>{% endif %}</td><td class="dir">{{ r.km|int_br if r.km is not none else '-' }}</td>
+        <td class="dir">{{ (r.proxima_km|int_br ~ ' km') if r.proxima_km else '' }}{% if r.proxima_data %} {{ r.proxima_data|data_br }}{% endif %}</td>
+        <td class="dir">{{ r.valor|brl if r.valor else '-' }}</td>
+        <td class="dir acoes-linha"><a class="botao claro mini-btn" href="{{ url_for('manutencao_editar', id=r.id) }}">{{ icone('lapis') }}Editar</a>
+          <form method="post" action="{{ url_for('manutencao_remover', id=r.id) }}" onsubmit="this.com_gasto.value = {{ 'confirm(\'Apagar também o gasto de ' ~ (r.valor|brl) ~ ' ligado a esta manutenção?\') ? 1 : \'\'' if r.gasto_id else '\'\'' }}; return confirm('Apagar este registro de manutenção?')">
+            <input type="hidden" name="com_gasto" value=""><button class="x" aria-label="Apagar">{{ icone('lixo') }}</button></form></td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+  </details>
+  {% endif %}
+</section>
+
+{# ------------------ GASTOS ------------------ #}
+<section class="aba-painel" id="aba-gastos" role="tabpanel" hidden>
+  <div class="barra-acoes">
+    <span class="nota">Total em gastos: <b class="num">{{ m.gastos|brl }}</b></span>
+    <a class="botao claro" href="{{ url_for('gastos', v=m.id) }}">Abrir na aba Gastos</a>
+    <button type="button" class="abre" data-abre="novo-gasto">{{ icone('mais') }}Novo gasto</button>
+  </div>
+  <div class="painel recolhido" id="novo-gasto" hidden>
+    <div class="painel-cab"><div><h3>Novo gasto</h3></div><button type="button" class="x" data-fecha="novo-gasto" aria-label="Fechar">×</button></div>
+    <form method="post" action="{{ url_for('gasto_novo', mid=m.id) }}" class="form-gasto" style="grid-template-columns:.9fr 1.1fr 2fr .9fr auto">
+      <input type="hidden" name="volta" value="{{ request.path }}#gastos">
+      <label>Data<input type="date" name="data" value="{{ hoje }}"></label>
+      <label>Tipo<select name="tipo">{% for t in TIPOS_GASTO %}<option value="{{ t }}">{{ 'Leilão' if t == 'Leilao' else t }}</option>{% endfor %}</select></label>
+      <label>Descrição<input name="descricao" placeholder="Ex.: kit relação"></label>
+      <label>Valor<input name="valor" inputmode="decimal" placeholder="0,00" required></label>
+      <button>Lançar</button>
+    </form>
+  </div>
+  <div class="tabela-rolagem"><table>
+    <thead><tr><th>Data</th><th>Tipo</th><th>Descrição</th><th class="dir">Valor</th><th></th></tr></thead>
+    <tbody>
+    {% for g in gastos|reverse %}
+    <tr><td>{{ g.data|data_br }}</td><td>{{ 'Leilão' if g.tipo == 'Leilao' else g.tipo }}</td><td>{{ g.descricao or '' }}</td><td class="dir">{{ g.valor|brl }}</td>
+      <td class="dir acoes-linha"><a class="botao claro mini-btn" href="{{ url_for('gasto_editar', gid=g.id, volta=request.path ~ '#gastos') }}">{{ icone('lapis') }}Editar</a>
+        <form method="post" action="{{ url_for('gasto_remover', gid=g.id) }}" onsubmit="return confirm('Remover gasto?')"><input type="hidden" name="volta" value="{{ request.path }}#gastos"><button class="x" aria-label="Remover gasto">{{ icone('lixo') }}</button></form></td></tr>
+    {% else %}
+    <tr><td colspan="5" class="apagado">Nenhum gasto ainda.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+
+{# ------------------ COMPRA E VENDA ------------------ #}
+<section class="aba-painel" id="aba-venda" role="tabpanel" hidden>
+  <div class="dois">
+    <div class="painel">
+      <h3>Compra</h3>
+      <dl class="conta" style="border:0;padding:0;background:none;margin-top:8px">
+        <div><dt>Lance</dt><dd>{{ m.valor_arremate|brl }}</dd></div>
+        <div><dt>Comissão e taxas</dt><dd>{{ taxa_leilao|brl }}</dd></div>
+        <div><dt>Pago à Copart</dt><dd>{{ pago_leilao|brl }}</dd></div>
+        <div><dt>Data</dt><dd>{{ m.data_compra|data_br }}</dd></div>
+        {% if m.lote %}<div><dt>Lote</dt><dd><a href="{{ url_for('ficha_lote', ln=m.lote) }}">{{ m.lote }}</a></dd></div>{% endif %}
+      </dl>
+      <details style="margin-top:10px"><summary class="link-resumo">Corrigir lance e total pago</summary>
+        <form method="post" action="{{ url_for('moto_compra', mid=m.id) }}" class="linha">
+          <label class="mini">Valor do lance<input name="lance" inputmode="decimal" value="{{ ('%.2f'|format(m.valor_arremate or 0)).replace('.', ',') }}"></label>
+          <label class="mini">Total pago à Copart<input name="total" inputmode="decimal" value="{{ ('%.2f'|format(pago_leilao)).replace('.', ',') }}"></label>
+          <button>Salvar</button>
+        </form>
+      </details>
+    </div>
+    <div class="painel">
+      <h3>Venda</h3>
+      <form method="post" action="{{ url_for('moto_venda', mid=m.id) }}" class="linha" style="margin-top:10px">
+        <label class="mini">Data<input type="date" name="data_venda" value="{{ m.data_venda or hoje }}"></label>
+        <label class="mini">Vendi por<input name="valor_venda" inputmode="decimal" placeholder="Valor de venda" value="{{ ('%.2f'|format(m.valor_venda)).replace('.', ',') if m.valor_venda is not none else '' }}"></label>
+        <button>{{ 'Atualizar' if m.valor_venda is not none else 'Registrar venda' }}</button>
+      </form>
+      <p class="nota">Deixe o valor vazio e salve para desfazer a venda.</p>
+    </div>
+  </div>
+  <form method="post" action="{{ url_for('moto_remover', mid=m.id) }}" onsubmit="return confirm('Apagar este veículo, os gastos e as manutenções? Não dá para desfazer.')">
+    <button class="perigo">{{ icone('lixo') }}Apagar veículo</button>
+  </form>
+</section>
+{% endblock %}
+
+{% block scripts %}
+{{ script_manutencao() }}
+<script>
+(() => {
+  const abas = [...document.querySelectorAll('.abas-moto a')];
+  function abre(nome) {
+    if (!document.getElementById('aba-' + nome)) nome = 'manutencao';
+    abas.forEach(a => { const on = a.dataset.aba === nome; a.toggleAttribute('aria-current', on); a.setAttribute('aria-selected', on); });
+    document.querySelectorAll('.aba-painel').forEach(p => p.hidden = p.id !== 'aba-' + nome);
+  }
+  abas.forEach(a => a.addEventListener('click', e => { e.preventDefault(); history.replaceState(null, '', '#' + a.dataset.aba); abre(a.dataset.aba); }));
+  abre((location.hash || '#manutencao').slice(1));
+  window.addEventListener('hashchange', () => abre((location.hash || '#manutencao').slice(1)));
+  document.querySelectorAll('[data-abre]').forEach(b => b.onclick = () => { const p = document.getElementById(b.dataset.abre); p.hidden = false; b.hidden = true; p.querySelector('select, input:not([type=hidden])')?.focus(); });
+  document.querySelectorAll('[data-fecha]').forEach(b => b.onclick = () => { document.getElementById(b.dataset.fecha).hidden = true; document.querySelector(`[data-abre="${b.dataset.fecha}"]`).hidden = false; });
+})();
+</script>
 {% endblock %}

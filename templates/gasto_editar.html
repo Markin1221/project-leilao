@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icone %}
+{% block titulo %}Editar gasto{% endblock %}
+{% block conteudo %}
+<a class="voltar" href="{{ volta or url_for('gastos') }}">Voltar</a>
+<div class="cabeca"><h1>Editar gasto</h1></div>
+{% if erro %}<p class="aviso">{{ icone('alerta') }}{{ erro }}</p>{% endif %}
+<div class="painel" style="max-width:760px">
+  <form method="post" class="grade" style="margin-top:0">
+    <input type="hidden" name="volta" value="{{ volta or '' }}">
+    <label class="largo">Veículo
+      <select name="moto_id" required>
+        {% for v in veiculos %}<option value="{{ v.id }}" {{ 'selected' if v.id == g.moto_id }}>{{ v.descricao|nome }} {{ v.ano or '' }}{% if v.valor_venda is not none %} (vendido){% endif %}</option>{% endfor %}
+      </select></label>
+    <label>Data<input type="date" name="data" value="{{ g.data or '' }}"></label>
+    <label>Tipo<select name="tipo">
+      {% set tipos = TIPOS_GASTO if g.tipo in TIPOS_GASTO or not g.tipo else TIPOS_GASTO + [g.tipo] %}
+      {% for t in tipos %}<option value="{{ t }}" {{ 'selected' if t == g.tipo }}>{{ 'Leilão' if t == 'Leilao' else t }}</option>{% endfor %}</select></label>
+    <label>Valor<input name="valor" inputmode="decimal" required value="{{ ('%.2f'|format(g.valor)).replace('.', ',') }}"></label>
+    <label class="largo">Descrição<input name="descricao" value="{{ g.descricao or '' }}"></label>
+    <div class="largo" style="display:flex;gap:8px;flex-wrap:wrap">
+      <button>{{ icone('ok') }}Salvar alterações</button>
+      <a class="botao claro" href="{{ volta or url_for('gastos') }}">Cancelar</a>
+    </div>
+  </form>
+  <form method="post" action="{{ url_for('gasto_remover', gid=g.id) }}" onsubmit="return confirm('Apagar este gasto?')">
+    <input type="hidden" name="volta" value="{{ volta or url_for('gastos') }}">
+    <button class="perigo">{{ icone('lixo') }}Apagar gasto</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,39 @@
+{# formulario de manutencao: r = registro existente (ou none), carro = bool #}
+{% macro form_manutencao(action, r=none, carro=false, km_atual=none, hoje='') %}
+{% set servico_lista = SERVICOS.keys()|list %}
+{% set eh_outro = r and r.servico not in servico_lista %}
+<form method="post" action="{{ action }}" class="form-manut" data-carro="{{ 1 if carro else 0 }}">
+  <label>Serviço
+    <select name="servico" class="m-servico" required>
+      <option value="">Escolha…</option>
+      {% for s in servico_lista %}<option {{ 'selected' if r and r.servico == s }}>{{ s }}</option>{% endfor %}
+      <option value="Outro" {{ 'selected' if eh_outro }}>Outro…</option>
+    </select></label>
+  <label class="m-outro" {% if not eh_outro %}hidden{% endif %}>Qual serviço<input name="servico_outro" value="{{ r.servico if eh_outro else '' }}" placeholder="Ex.: Troca do cabo de embreagem"></label>
+  <label>Data<input type="date" name="data" value="{{ r.data if r else hoje }}"></label>
+  <label>Km no serviço<input name="km" inputmode="numeric" value="{{ r.km if r and r.km is not none else (km_atual or '') }}" placeholder="Ex.: 18500"></label>
+  <label>Trocar de novo a cada (km)<input name="intervalo" class="m-intervalo" inputmode="numeric" value="{{ (r.proxima_km - r.km) if r and r.proxima_km and r.km is not none else '' }}" placeholder="Ex.: 1500"></label>
+  <label>Ou a cada (meses)<input name="meses" class="m-meses" inputmode="numeric" placeholder="Opcional"></label>
+  <label>Valor pago<input name="valor" inputmode="decimal" value="{{ ('%.2f'|format(r.valor)).replace('.', ',') if r and r.valor else '' }}" placeholder="Opcional, entra nos gastos"></label>
+  <label class="largo-m">Observação<input name="obs" value="{{ r.obs if r and r.obs else '' }}" placeholder="Ex.: óleo 10W30 semissintético"></label>
+  <button>{{ 'Salvar' if r else 'Registrar' }}</button>
+</form>
+{% endmacro %}
+
+{% macro script_manutencao() %}
+<script>
+(() => {
+  const PADRAO = {{ SERVICOS|tojson }};
+  document.querySelectorAll('.form-manut').forEach(f => {
+    const sel = f.querySelector('.m-servico'), outro = f.querySelector('.m-outro'), carro = f.dataset.carro === '1';
+    sel.addEventListener('change', () => {
+      outro.hidden = sel.value !== 'Outro';
+      const p = PADRAO[sel.value]; if (!p) return;
+      const km = carro ? p[1] : p[0];
+      f.querySelector('.m-intervalo').value = km || '';
+      f.querySelector('.m-meses').value = p[2] || '';
+    });
+  });
+})();
+</script>
+{% endmacro %}

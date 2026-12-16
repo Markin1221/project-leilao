@@ -45,6 +45,18 @@ CREATE TABLE IF NOT EXISTS fotos (
     ln INTEGER, seq INTEGER, url_vga TEXT, url_hd TEXT, arquivo TEXT,
     PRIMARY KEY (ln, seq)
 );
+CREATE TABLE IF NOT EXISTS manutencoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    moto_id INTEGER NOT NULL REFERENCES motos(id) ON DELETE CASCADE,
+    servico TEXT NOT NULL,
+    data TEXT,
+    km INTEGER,
+    proxima_km INTEGER,      -- km da proxima troca (km + intervalo)
+    proxima_data TEXT,       -- ou data limite (meses), o que vier primeiro
+    valor REAL,
+    gasto_id INTEGER,        -- gasto lancado junto, se teve valor
+    obs TEXT
+);
 CREATE TABLE IF NOT EXISTS anotacoes (
     ln INTEGER, seq INTEGER, dados TEXT, atualizado_em TEXT,
     PRIMARY KEY (ln, seq)
@@ -100,6 +112,8 @@ def iniciar():
         for col, tipo in COLUNAS_EXTRAS:
             if col not in existentes:
                 con.execute(f"ALTER TABLE lotes_leilao ADD COLUMN {col} {tipo}")
+        if "km_atual" not in {r[1] for r in con.execute("PRAGMA table_info(motos)")}:
+            con.execute("ALTER TABLE motos ADD COLUMN km_atual INTEGER")
         # lotes gravados antes de salvar o tipo: o robo so pegava motos nessa epoca
         con.execute("""UPDATE lotes_leilao SET tipo_veiculo='Motos'
                        WHERE tipo_veiculo IS NULL AND data_leilao <= '2026-11-06'""")
