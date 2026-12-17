@@ -180,16 +180,17 @@ def num_lote(texto):
     return int(m.group(1)) if m else None
 
 
-def salvar_lote(con, l, data_leilao, aid, det=None):
-    """Grava o lote. l = item da lista do leilao; det = detalhe completo (opcional)."""
+def salvar_lote(con, l, data_leilao, aid, det=None, fora=False):
+    """Grava o lote. l = item da lista do leilao; det = detalhe completo (opcional).
+    fora=True: lote de outro estado (so para o modelo do Brasil todo)."""
     det = det or {}
     km = det.get("orr") or l.get("orr")
     blind = det.get("armored")
     con.execute("""
         INSERT INTO lotes_leilao (ln, auction_id, data_leilao, descricao, marca, modelo, versao, ano, ano_fab, km,
             categoria, dano, condicao, local_fisico, valor_ref, lance_atual, vendedor, obs, foto, atualizado_em,
-            tipo_veiculo, lote_no_leilao, chassi, tipo_documento, motor, bruto_lista)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            tipo_veiculo, lote_no_leilao, chassi, tipo_documento, motor, bruto_lista, fora_regiao)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(ln) DO UPDATE SET
             valor_final=CASE WHEN excluded.data_leilao > data_leilao THEN NULL ELSE valor_final END,
             vendido=CASE WHEN excluded.data_leilao > data_leilao THEN NULL ELSE vendido END,
@@ -200,14 +201,15 @@ def salvar_lote(con, l, data_leilao, aid, det=None):
             versao=COALESCE(excluded.versao, versao), km=COALESCE(excluded.km, km),
             obs=COALESCE(excluded.obs, obs), tipo_veiculo=excluded.tipo_veiculo,
             lote_no_leilao=excluded.lote_no_leilao, tipo_documento=excluded.tipo_documento,
-            bruto_lista=excluded.bruto_lista, atualizado_em=excluded.atualizado_em
+            bruto_lista=excluded.bruto_lista, atualizado_em=excluded.atualizado_em,
+            fora_regiao=MIN(COALESCE(fora_regiao, 0), excluded.fora_regiao)
     """, (l["ln"], aid, data_leilao, l.get("ld"), l.get("mkn"), l.get("lm"), det.get("version"),
           l.get("lcy"), l.get("manufactureYear"), km if km else None, l.get("lossType"),
           l.get("damageClassification"), l.get("drivabilityRating"), l.get("yn"),
           float(l.get("la") or 0), float(l.get("hb") or 0), l.get("sellerName"), det.get("cmmnts"),
           l.get("tims"), datetime.now().isoformat(timespec="seconds"),
           l.get("vehicleType"), l.get("aan") or None, l.get("fv"), l.get("td"), l.get("eng") or None,
-          json.dumps(l, ensure_ascii=False)))
+          json.dumps(l, ensure_ascii=False), int(bool(fora))))
     if l.get("syn"):
         con.execute("UPDATE lotes_leilao SET patio_leilao=? WHERE ln=?", (l["syn"], l["ln"]))
     if det.get("ln"):
@@ -318,7 +320,7 @@ def bate_interesse(lote, it):
 
 def alertar(cfg):
     with conectar() as con:
-        novos = con.execute("SELECT * FROM lotes_leilao WHERE alertado=0 AND data_leilao>=?",
+        novos = con.execute("SELECT * FROM lotes_leilao WHERE alertado=0 AND data_leilao>=? AND COALESCE(fora_regiao,0)=0",
                             (date.today().isoformat(),)).fetchall()
         for l in novos:
             if any(bate_interesse(l, it) for it in cfg["interesses"]):
@@ -420,6 +422,8 @@ def _atualizar(page, cfg):
         leiloes.sort(key=lambda x: (x["patio"] in cfg["patios"], x["data"]))
         log(f"{len(leiloes)} leilão(ões) com lotes no calendário")
         local = (cfg.get("local_fisico") or "").upper()
+        tipos_br = set(cfg.get("brasil_tipos") or [])
+        n_brasil = 0
         for lei in leiloes:
             try:
                 lotes = lotes_do_leilao(page, lei["aid"])
@@ -427,8 +431,18 @@ def _atualizar(page, cfg):
                 log(f"  {lei['data']} {lei['nome']}: erro {e}")
                 continue
             if lei["patio"] not in cfg["patios"]:
-                # leilao de outro patio: so os veiculos guardados no seu patio
-                lotes = [l for l in lotes if local and local in (l.get("yn") or "").upper()]
+                # leilao de outro patio: ficha completa e fotos so dos veiculos guardados no seu patio
+                daqui = [l for l in lotes if local and local in (l.get("yn") or "").upper()]
+                if cfg.get("brasil_todo"):
+                    # os de outros estados entram so com os dados da lista (rapido), para o modelo do Brasil
+                    leves = [l for l in lotes if l not in daqui and (not tipos_br or l.get("vehicleType") in tipos_br)]
+                    with conectar() as con:
+                        for l in leves:
+                            salvar_lote(con, l, lei["data"], lei["aid"], None, fora=True)
+                    n_brasil += len(leves)
+                    if leves:
+                        log(f"  {lei['data']} {lei['nome']}: {len(leves)} lote(s) de outros estados (Brasil)")
+                lotes = daqui
                 if not lotes:
                     time.sleep(1)
                     continue
@@ -449,6 +463,8 @@ def _atualizar(page, cfg):
                             salvar_fotos(page, con, l["ln"], cfg["baixar_fotos"])
                         except Exception as e:
                             log(f"    fotos do lote {l['ln']} falharam: {e}")
+        if n_brasil:
+            log(f"Brasil todo: {n_brasil} lote(s) de outros estados gravados")
         # preco de mercado (OLX-PE) das motos que vao a leilao
         with conectar() as con:
             motos = con.execute("SELECT DISTINCT marca, modelo, ano FROM lotes_leilao WHERE data_leilao>=? AND tipo_veiculo='Motos'",

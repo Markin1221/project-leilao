@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icone %}
+{% from "_macros.html" import icone, selo_certeza %}
 {% block titulo %}Previsão de preço{% endblock %}
 {% block conteudo %}
 <div class="cabeca cabeca-acao">
@@ -7,12 +7,43 @@
     <h1>Previsão de preço</h1>
     <p class="sub">Um modelo que aprende com os lotes já vendidos e estima por quanto cada lote vai sair, em % da FIPE. Quanto mais leilões gravados, melhor ele fica.</p>
   </div>
-  <form method="post" action="{{ url_for('modelo_treinar') }}" onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').innerHTML='<span class=spin></span>Treinando… (até 1 min)'">
-    <button {% if not ok %}disabled{% endif %}>{{ icone('modelo') }}{{ 'Treinar de novo' if met else 'Treinar o modelo' }}</button>
+  <form method="post" action="{{ url_for('modelo_treinar') }}" id="form-treino" style="display:flex;gap:8px;flex-wrap:wrap">
+    <button class="claro" name="escopo" value="ambos" {% if not ok %}disabled{% endif %}>Treinar os dois</button>
+    <button name="escopo" value="{{ escopo }}" {% if not ok %}disabled{% endif %}>{{ icone('modelo') }}{{ 'Treinar de novo' if met else 'Treinar' }}: {{ escopos[escopo] }}</button>
   </form>
 </div>
 
-{% if desatualizado %}<p class="aviso">{{ icone('alerta') }}O modelo foi treinado antes de existir o pátio do leilão como variável. Clique em "Treinar de novo" para as previsões voltarem.</p>{% endif %}
+<section class="painel treino" id="treino" hidden aria-live="polite">
+  <div class="painel-cab"><div><h3 id="tr-titulo">Treinando</h3><p id="tr-etapa"></p></div>
+    <span class="selo esp" id="tr-selo"><span class="spin"></span><span id="tr-tempo">0 s</span></span></div>
+  <div class="progresso" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="tr-barra"><i style="width:0%"></i></div>
+  <div class="tr-linha"><b id="tr-pct">0%</b><span id="tr-falta"></span></div>
+  <ol class="tr-log" id="tr-log"></ol>
+</section>
+
+<div class="abas abas-escopo" aria-label="Qual modelo">
+  {% for e, nome in escopos.items() %}<a href="{{ url_for('pagina_modelo', escopo=e) }}" {% if e == escopo %}aria-current="page"{% endif %}>{{ nome }}{% if e == ativo %}<span class="bolha">em uso</span>{% endif %}</a>{% endfor %}
+</div>
+<p class="nota" style="margin:-6px 0 14px">{% if escopo == 'vitoria' %}Aprende só com os lotes da Vitória de Santo Antão (os que aparecem nas outras telas).{% else %}Aprende com os lotes da Vitória e também com as motos leiloadas no resto do Brasil, que o robô grava só para isso.{% endif %}</p>
+
+{% set mv, mb = mets.vitoria, mets.brasil %}
+<div class="painel" style="margin-bottom:18px">
+  <div class="painel-cab"><div><h3>Qual acerta mais os preços da Vitória?</h3>
+    <p>Erro médio de cada modelo medido só nos lotes da Vitória, em lotes que ele não viu no treino. Menor é melhor.</p></div>
+    {% if escopo != ativo %}<form method="post" action="{{ url_for('modelo_usar') }}"><input type="hidden" name="escopo" value="{{ escopo }}"><button class="claro">Usar este nas previsões</button></form>{% endif %}
+  </div>
+  {% if mv and mb and mv.mae_vitoria and mb.mae_vitoria %}
+  <div class="kpis" style="margin-top:6px">
+    <div class="kpi"><small>Só Vitória</small><b{% if mv.mae_vitoria <= mb.mae_vitoria %} class="pos"{% endif %}>{{ (mv.mae_vitoria * 100)|round(1) }} pts</b><span>{{ mv.n|int_br }} vendidos no treino</span></div>
+    <div class="kpi"><small>Brasil todo</small><b{% if mb.mae_vitoria < mv.mae_vitoria %} class="pos"{% endif %}>{{ (mb.mae_vitoria * 100)|round(1) }} pts</b><span>{{ mb.n|int_br }} vendidos ({{ mb.n_fora|int_br }} de fora)</span></div>
+  </div>
+  <p class="nota" style="margin-top:10px">{% if mb.mae_vitoria < mv.mae_vitoria - 0.003 %}Os dados de outros estados estão ajudando: o modelo do Brasil erra menos na Vitória.{% elif mv.mae_vitoria < mb.mae_vitoria - 0.003 %}Os preços de outros estados estão atrapalhando: para a Vitória, o modelo só com a Vitória é melhor.{% else %}Empate técnico por enquanto. Com mais leilões gravados a diferença aparece.{% endif %}</p>
+  {% else %}
+  <p class="nota">Treine os dois modelos (botão "Treinar os dois") para comparar. O do Brasil precisa que o robô rode pelo menos uma vez e os resultados desses leilões cheguem.</p>
+  {% endif %}
+</div>
+
+{% if desatualizado %}<p class="aviso">{{ icone('alerta') }}O modelo foi treinado com uma versão antiga das variáveis. Clique em "Treinar os dois" para as previsões voltarem.</p>{% endif %}
 {% if erro %}<p class="aviso">{{ icone('alerta') }}{{ erro }}</p>{% endif %}
 {% if not ok %}<p class="aviso">{{ icone('alerta') }}As bibliotecas de previsão ainda não estão instaladas. Feche e abra o <code>iniciar.bat</code>: ele instala sozinho na primeira vez.</p>{% endif %}
 
@@ -118,13 +149,13 @@
 <h2>Previsões para os próximos leilões</h2>
 <p class="sub" style="margin-top:-6px;margin-bottom:12px">Lotes ainda sem resultado (até 150). As mesmas previsões aparecem nas Sugestões e na ficha de cada lote.</p>
 <div class="tabela-rolagem"><table>
-  <thead><tr><th>Leilão</th><th>Lote</th><th>Veículo</th><th>Condição</th><th class="dir">FIPE</th><th class="dir">Previsão</th><th class="dir">Faixa provável</th><th class="dir">% FIPE</th></tr></thead>
+  <thead><tr><th>Leilão</th><th>Lote</th><th>Veículo</th><th>Condição</th><th class="dir">FIPE</th><th class="dir">Previsão</th><th class="dir">Faixa provável</th><th class="dir">% FIPE</th><th>Certeza</th></tr></thead>
   <tbody>
   {% for e in exemplos %}{% set l = e.l %}
   <tr><td>{{ l.data_leilao|data_br }}</td><td>{{ l.lote_no_leilao or '-' }}</td>
     <td><a href="{{ url_for('ficha_lote', ln=l.ln) }}">{{ l.descricao|nome }}</a></td><td><small>{{ (l.categoria or '')|capitalize }}, {{ (l.dano or '')|lower }}</small></td>
     <td class="dir">{{ l.valor_ref|brl100 }}</td><td class="dir"><b>{{ e.valor|brl100 }}</b></td>
-    <td class="dir"><small>{{ e.lo|brl100 }} a {{ e.hi|brl100 }}</small></td><td class="dir">{{ e.pct|pct }}</td></tr>
+    <td class="dir"><small>{{ e.lo|brl100 }} a {{ e.hi|brl100 }}</small></td><td class="dir">{{ e.pct|pct }}</td><td>{{ selo_certeza(e.cert, e.valor) }}</td></tr>
   {% endfor %}
   </tbody>
 </table></div>
@@ -148,4 +179,36 @@ new Chart(document.getElementById('g-curva'), { type: 'line',
       y: { title: { display: true, text: 'Erro (pts de % FIPE)' }, grid: { color: '#1E2A44' }, border: { display: false } } } } });
 </script>
 {% endif %}
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const caixa = $('treino'), botoes = document.querySelectorAll('#form-treino button');
+  const seg = v => v == null ? '' : v < 60 ? `${Math.round(v)} s` : `${Math.floor(v / 60)} min ${String(Math.round(v % 60)).padStart(2, '0')} s`;
+  const esc = t => String(t).replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]));
+  let estava = false;
+  async function olhar() {
+    let p;
+    try { p = await (await fetch('{{ url_for("modelo_progresso") }}')).json(); } catch (e) { return setTimeout(olhar, 2000); }
+    const recente = p.fim && (Date.now() / 1000 - p.fim) < 600;
+    if (!p.rodando && !recente) return;
+    caixa.hidden = false;
+    const pct = Math.round(p.pct * 100);
+    $('tr-titulo').textContent = p.rodando ? `Treinando: ${p.nome}` : (p.erro ? 'Treino terminou com erro' : 'Treino concluído');
+    $('tr-etapa').textContent = p.rodando ? p.etapa : (p.erro || 'Os números desta página já são do modelo novo.');
+    $('tr-barra').querySelector('i').style.width = pct + '%';
+    $('tr-barra').setAttribute('aria-valuenow', pct);
+    $('tr-pct').textContent = pct + '%';
+    $('tr-falta').textContent = p.rodando ? (p.falta != null ? `falta cerca de ${seg(p.falta)}` : 'calculando o tempo…') : `levou ${seg(p.decorrido)}`;
+    $('tr-tempo').textContent = seg(p.decorrido);
+    $('tr-selo').className = 'selo ' + (p.rodando ? 'esp' : p.erro ? 'neg-s' : 'ok');
+    $('tr-selo').querySelector('.spin').hidden = !p.rodando;
+    $('tr-log').innerHTML = p.log.map(l => `<li><time>${seg(l.t)}</time>${esc(l.msg)}</li>`).join('');
+    $('tr-log').scrollTop = 1e6;
+    botoes.forEach(b => b.disabled = p.rodando);
+    if (p.rodando) { estava = true; setTimeout(olhar, 1000); }
+    else if (estava) location.reload();  // terminou agora: recarrega com as metricas novas
+  }
+  olhar();
+})();
+</script>
 {% endblock %}

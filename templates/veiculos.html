@@ -9,6 +9,7 @@
 
 <form class="filtros">
   {% if a.q %}<input type="hidden" name="q" value="{{ a.q }}">{% endif %}
+  <select name="regiao" aria-label="Região"><option value="">Vitória</option><option value="brasil" {{ 'selected' if a.regiao == 'brasil' }}>Brasil todo</option></select>
   <select name="tipo" aria-label="Tipo"><option value="">Todos os tipos</option>{% for o in opcoes.tipo %}<option {{ 'selected' if a.tipo == o }}>{{ o }}</option>{% endfor %}</select>
   <select name="data" aria-label="Data do leilão"><option value="">Todas as datas</option>{% for o in opcoes.data %}<option value="{{ o }}" {{ 'selected' if a.data == o }}>{{ o[8:10] }}/{{ o[5:7] }}/{{ o[:4] }}</option>{% endfor %}</select>
   <select name="cat" aria-label="Condição"><option value="">Toda condição</option>{% for o in opcoes.cat %}<option value="{{ o }}" {{ 'selected' if a.cat == o }}>{{ o|capitalize }}</option>{% endfor %}</select>

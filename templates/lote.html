@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icone %}
+{% from "_macros.html" import icone, selo_certeza %}
 {% block titulo %}{{ l.descricao|nome }}{% endblock %}
 
 {% block scripts %}
@@ -245,8 +245,11 @@
     <dl class="conta">
       <div><dt>FIPE</dt><dd>{{ l.valor_ref|brl100 }}</dd></div>
       <div><dt>Revenda estimada</dt><dd>{{ r.revenda|brl100 }}</dd></div>
-      {% if an.tip.base == 'modelo' %}<div><dt>Previsão do modelo</dt><dd>{{ an.tip.previsto|brl100 }} <small>({{ an.tip.pct|pct }})</small></dd></div>
+      {% if an.tip.base == 'modelo' %}<div><dt>Previsão do modelo</dt><dd>{{ an.tip.previsto|brl100 }} <small>({{ an.tip.pct|pct }} da FIPE)</small></dd></div>
       <div><dt>Faixa provável</dt><dd>{{ an.tip.faixa[0]|brl100 }} a {{ an.tip.faixa[1]|brl100 }}</dd></div>
+      {% if l.valor_final is not none %}<p class="nota cert-nota">{% if an.tip.cego %}Previsão feita por um modelo que não viu o resultado deste lote: é o teste honesto de quanto ele erraria. Diferença: {{ (an.tip.previsto - l.valor_final)|brl100 }}.{% else %}Este lote ainda não entrou no treino.{% endif %}</p>{% endif %}
+      {% if an.tip.certeza %}{% set c = an.tip.certeza %}<div><dt class="dt-cert">Certeza</dt><dd>{{ selo_certeza(c, an.tip.previsto) }}</dd></div>
+      <p class="nota cert-nota">Em lotes parecidos, acertou com até 15% de diferença em {{ (c.taxa * 100)|round|int }}% das vezes. Erro típico de {{ (c.erro_rel * 100)|round|int }}% (≈ {{ (an.tip.previsto * c.erro_rel)|brl100 }}). {{ c.iguais }} {{ 'veículo igual já vendido' if c.iguais == 1 else 'veículos iguais já vendidos' }}{% if c.iguais < 3 %}: o modelo conhece pouco este modelo{% endif %}.</p>{% else %}<div><dt class="dt-cert">Certeza</dt><dd><a class="link-cert" href="{{ url_for('pagina_modelo') }}">Treinar de novo para ver</a></dd></div>{% endif %}
       {% elif an.tip.previsto %}<div><dt>Costuma sair ({{ an.tip.n }}×)</dt><dd>{{ an.tip.previsto|brl100 }}</dd></div>{% endif %}
       <div><dt>Lucro esperado</dt><dd class="{{ 'pos' if r.esperado.lucro >= 0 else 'neg' }}">{{ r.esperado.lucro|brl100 }}</dd></div>
       <div><dt>No pior caso</dt><dd class="{{ 'pos' if r.pessimista.lucro >= 0 else 'neg' }}">{{ r.pessimista.lucro|brl100 }}</dd></div>

@@ -95,6 +95,10 @@ COLUNAS_EXTRAS = [
 ]
 
 
+# lotes da regiao (Vitoria): o que aparece nas telas e no modelo "so Vitoria"
+SO_REGIAO = "COALESCE(fora_regiao, 0) = 0"
+
+
 def conectar():
     con = sqlite3.connect(DB_PATH)
     con.row_factory = sqlite3.Row
@@ -112,6 +116,9 @@ def iniciar():
         for col, tipo in COLUNAS_EXTRAS:
             if col not in existentes:
                 con.execute(f"ALTER TABLE lotes_leilao ADD COLUMN {col} {tipo}")
+        if "fora_regiao" not in {r[1] for r in con.execute("PRAGMA table_info(lotes_leilao)")}:
+            # 1 = lote de outro estado, gravado so para o modelo do Brasil todo
+            con.execute("ALTER TABLE lotes_leilao ADD COLUMN fora_regiao INTEGER DEFAULT 0")
         if "km_atual" not in {r[1] for r in con.execute("PRAGMA table_info(motos)")}:
             con.execute("ALTER TABLE motos ADD COLUMN km_atual INTEGER")
         cols_m = {r[1] for r in con.execute("PRAGMA table_info(manutencoes)")}

@@ -8,7 +8,7 @@ import mercado
 import modelo
 from config import carregar
 from calc import CATEGORIAS, analisar, brl, padroes, parse_br
-from db import conectar, iniciar
+from db import SO_REGIAO, conectar, iniciar
 
 app = Flask(__name__)
 app.config["TEMPLATES_AUTO_RELOAD"] = True
@@ -64,13 +64,15 @@ def painel():
     }
     with conectar() as con:
         prox = con.execute("""SELECT data_leilao, COUNT(*), SUM(tipo_veiculo='Motos') FROM lotes_leilao
-                              WHERE data_leilao>=? AND valor_final IS NULL GROUP BY 1 ORDER BY 1 LIMIT 3""",
+                              WHERE data_leilao>=? AND valor_final IS NULL AND COALESCE(fora_regiao,0)=0
+                              GROUP BY 1 ORDER BY 1 LIMIT 3""",
                            (hoje(),)).fetchall()
         desde = date.fromordinal(date.today().toordinal() - 30).isoformat()
         merc = con.execute("""SELECT COUNT(*), SUM(vendido=1), SUM(vendido=0) FROM lotes_leilao
-                              WHERE data_leilao>=? AND data_leilao<=?""", (desde, hoje())).fetchone()
+                              WHERE data_leilao>=? AND data_leilao<=? AND COALESCE(fora_regiao,0)=0""", (desde, hoje())).fetchone()
         pcts = sorted(r[0] for r in con.execute("""SELECT valor_final/valor_ref FROM lotes_leilao WHERE vendido=1
-                      AND valor_ref>0 AND data_leilao>=? AND valor_final/valor_ref BETWEEN 0.03 AND 1.2""", (desde,)))
+                      AND valor_ref>0 AND data_leilao>=? AND valor_final/valor_ref BETWEEN 0.03 AND 1.2
+                      AND COALESCE(fora_regiao,0)=0""", (desde,)))
     mercado30 = {"lotes": merc[0] or 0, "vendidos": merc[1] or 0,
                  "taxa": (merc[1] or 0) / ((merc[1] or 0) + (merc[2] or 0)) if (merc[1] or merc[2]) else None,
                  "mediana": pcts[len(pcts) // 2] if pcts else None}
@@ -336,7 +338,7 @@ def categoria_lote(l):
 def pct_tipico(con, l):
     """Quanto (% da referencia) essa moto costuma sair no leilao, pelo historico."""
     q = """SELECT AVG(valor_final / valor_ref), COUNT(*) FROM lotes_leilao
-           WHERE vendido = 1 AND valor_final > 0 AND valor_ref > 0 AND {}"""
+           WHERE vendido = 1 AND valor_final > 0 AND valor_ref > 0 AND COALESCE(fora_regiao,0)=0 AND {}"""
     for filtro, args, nome in (("marca=? AND modelo=?", (l["marca"], l["modelo"]), "mesmo modelo"),
                                ("categoria=?", (l["categoria"],), "mesma categoria")):
         pct, n = con.execute(q.format(filtro), args).fetchone()
@@ -354,7 +356,12 @@ def analisar_lote(con, l, cfg, pred=None):
         faixa = ((l["valor_ref"] or 0) * pred[1], (l["valor_ref"] or 0) * pred[2])
     else:
         pct, n, base = pct_tipico(con, l)
-    previsto = max((l["valor_ref"] or 0) * pct, l["lance_atual"] or 0) if pct else None
+    if not pct:
+        previsto = None
+    elif l["valor_final"] is not None:  # ja leiloado: mostra so a previsao, sem misturar com o lance final
+        previsto = (l["valor_ref"] or 0) * pct
+    else:
+        previsto = max((l["valor_ref"] or 0) * pct, l["lance_atual"] or 0)
     cat = categoria_lote(l)
     mkt = mercado.preco(con, l["marca"], l["modelo"], l["ano"])
     revenda = mkt["mediana"] * cfg["fator_sobre_anuncio"].get(cat, 0.8) if mkt and mkt["mediana"] else 0
@@ -364,7 +371,8 @@ def analisar_lote(con, l, cfg, pred=None):
          "taxas": cfg["taxas_padrao"], "documentacao": cfg["documentacao_padrao"],
          "frete": cfg["frete_outro_patio"] if fora else cfg["frete_local"]}
     return d, analisar(d, cfg), fora, {"previsto": previsto, "n": n, "base": base, "mkt": mkt,
-                                       "faixa": faixa, "pct": pct}
+                                       "faixa": faixa, "pct": pct, "cego": bool(pred and len(pred) > 3 and pred[3]),
+                                       "certeza": modelo.certeza(l) if pred else None}
 
 
 @app.route("/sugestoes")
@@ -374,14 +382,16 @@ def sugestoes():
     patio = request.args.get("patio", "")
     with conectar() as con:
         tipos = [r[0] for r in con.execute("""SELECT tipo_veiculo, COUNT(*) FROM lotes_leilao WHERE data_leilao>=?
-                    AND tipo_veiculo IS NOT NULL GROUP BY tipo_veiculo
+                    AND tipo_veiculo IS NOT NULL AND COALESCE(fora_regiao,0)=0 GROUP BY tipo_veiculo
                     ORDER BY tipo_veiculo<>'Motos', COUNT(*) DESC""", (hoje(),))]
         filtro, args = ("", [hoje()]) if tipo == "todos" else (" AND tipo_veiculo=?", [hoje(), tipo])
+        filtro += " AND COALESCE(fora_regiao,0)=0"
         if patio:
             filtro += " AND patio_leilao=?"
             args.append(patio)
         patios = [r[0] for r in con.execute("""SELECT patio_leilao FROM lotes_leilao WHERE data_leilao>=?
-                    AND valor_final IS NULL AND patio_leilao IS NOT NULL GROUP BY 1 ORDER BY COUNT(*) DESC""", (hoje(),))]
+                    AND valor_final IS NULL AND patio_leilao IS NOT NULL AND COALESCE(fora_regiao,0)=0
+                    GROUP BY 1 ORDER BY COUNT(*) DESC""", (hoje(),))]
         lotes = con.execute("SELECT * FROM lotes_leilao WHERE data_leilao>=? AND valor_final IS NULL" + filtro
                             + " ORDER BY data_leilao, ln",
                             args).fetchall()
@@ -412,7 +422,7 @@ CAMPOS_FICHA = [("lote_no_leilao", "Lote no leilão"), ("ln", "Código"), ("desc
 @app.route("/veiculos")
 def veiculos():
     a = request.args
-    where, args = ["1=1"], []
+    where, args = ["1=1" if a.get("regiao") == "brasil" else SO_REGIAO], []
     if a.get("q"):
         where.append("(descricao LIKE ? OR versao LIKE ? OR chassi LIKE ? OR CAST(ln AS TEXT)=?)")
         args += [f"%{a['q']}%"] * 3 + [a["q"]]
@@ -439,7 +449,8 @@ def veiculos():
                             args + [(pagina - 1) * 50]).fetchall()
         opcoes = {
             "tipo": [r[0] for r in con.execute("SELECT DISTINCT tipo_veiculo FROM lotes_leilao WHERE tipo_veiculo IS NOT NULL ORDER BY 1")],
-            "data": [r[0] for r in con.execute("SELECT DISTINCT data_leilao FROM lotes_leilao ORDER BY 1 DESC")],
+            "data": [r[0] for r in con.execute("SELECT DISTINCT data_leilao FROM lotes_leilao WHERE "
+                                               + where[0] + " ORDER BY 1 DESC")],
             "cat": [r[0] for r in con.execute("SELECT DISTINCT categoria FROM lotes_leilao WHERE categoria IS NOT NULL ORDER BY 1")],
         }
         miniaturas = {r[0]: r[1] for r in con.execute(
@@ -493,11 +504,11 @@ def foto(arq):
 @app.route("/historico")
 def historico():
     with conectar() as con:
-        lotes = con.execute("""SELECT * FROM lotes_leilao WHERE valor_final IS NOT NULL
+        lotes = con.execute("""SELECT * FROM lotes_leilao WHERE valor_final IS NOT NULL AND COALESCE(fora_regiao,0)=0
                                ORDER BY data_leilao DESC, ln""").fetchall()
         resumo = con.execute("""SELECT marca || ' ' || modelo AS moto, COUNT(*) n,
                                   AVG(valor_final) media, AVG(valor_final / NULLIF(valor_ref,0)) pct
-                                FROM lotes_leilao WHERE vendido = 1 AND valor_final > 0
+                                FROM lotes_leilao WHERE vendido = 1 AND valor_final > 0 AND COALESCE(fora_regiao,0)=0
                                 GROUP BY moto ORDER BY n DESC""").fetchall()
     return render_template("historico.html", lotes=lotes, resumo=resumo)
 
@@ -544,7 +555,7 @@ def _norm_txt(v):
 
 @app.route("/analise")
 def analise():
-    return render_template("analise.html")
+    return render_template("analise.html", regiao="brasil" if request.args.get("regiao") == "brasil" else "")
 
 
 @app.route("/api/analise")
@@ -554,7 +565,8 @@ def api_analise():
         rows = con.execute("""SELECT ln, data_leilao, tipo_veiculo, marca, modelo, versao, ano, categoria, dano,
                                      condicao, combustivel, tipo_documento, comitente, local_fisico, chave,
                                      valor_ref, valor_final, vendido, lance_atual, lote_no_leilao, foto, patio_leilao
-                              FROM lotes_leilao""").fetchall()
+                              FROM lotes_leilao WHERE """ + ("1=1" if request.args.get("regiao") == "brasil"
+                                                            else SO_REGIAO)).fetchall()
     ano_atual = date.today().year
     out = []
     for r in rows:
@@ -590,35 +602,61 @@ def api_analise():
 # ---------------- Modelo de previsao ----------------
 @app.route("/modelo")
 def pagina_modelo():
-    pront = modelo.prontidao()
-    met = modelo.metricas()
+    ativo = modelo.escopo_ativo()
+    escopo = request.args.get("escopo") if request.args.get("escopo") in modelo.ESCOPOS else ativo
+    pront = modelo.prontidao(escopo)
+    met = modelo.metricas(escopo)
+    mets = {e: modelo.metricas(e) for e in modelo.ESCOPOS}
     exemplos = []
     if met and modelo.disponivel():
         with conectar() as con:
             prox = con.execute("""SELECT * FROM lotes_leilao WHERE data_leilao>=? AND valor_ref>0
-                                  AND valor_final IS NULL
+                                  AND valor_final IS NULL AND COALESCE(fora_regiao,0)=0
                                   ORDER BY data_leilao, lote_no_leilao LIMIT 150""", (hoje(),)).fetchall()
-        preds = modelo.prever(prox)
+        preds = modelo.prever(prox, escopo)
         for l in prox:
             p = preds.get(l["ln"])
             if p:
-                exemplos.append({"l": l, "pct": p[0], "valor": p[0] * l["valor_ref"],
+                exemplos.append({"l": l, "pct": p[0], "valor": p[0] * l["valor_ref"], "cert": modelo.certeza(l, escopo),
                                  "lo": p[1] * l["valor_ref"], "hi": p[2] * l["valor_ref"]})
     return render_template("modelo.html", p=pront, met=met, ok=modelo.disponivel(), exemplos=exemplos,
                            metas={"minima": modelo.META_MINIMA, "boa": modelo.META_BOA,
                                   "segmento": modelo.META_SEGMENTO}, erro=request.args.get("erro"),
-                           desatualizado=modelo.precisa_treinar())
+                           desatualizado=modelo.precisa_treinar(escopo), escopo=escopo, ativo=ativo,
+                           escopos=modelo.ESCOPOS, mets=mets)
 
 
 @app.route("/modelo/treinar", methods=["POST"])
 def modelo_treinar():
+    escopo = request.form.get("escopo", "vitoria")
+    volta = escopo if escopo in modelo.ESCOPOS else modelo.escopo_ativo()
     if not modelo.disponivel():
-        return redirect(url_for("pagina_modelo", erro="Falta instalar o scikit-learn. Feche e abra o iniciar.bat."))
-    try:
-        modelo.treinar()
-    except Exception as e:  # dados insuficientes etc.
-        return redirect(url_for("pagina_modelo", erro=str(e)))
-    return redirect(url_for("pagina_modelo"))
+        return redirect(url_for("pagina_modelo", escopo=volta,
+                                erro="Falta instalar o scikit-learn. Feche e abra o iniciar.bat."))
+    modelo.iniciar_treino(list(modelo.ESCOPOS) if escopo == "ambos" else [volta])
+    return redirect(url_for("pagina_modelo", escopo=volta))
+
+
+@app.route("/api/modelo/progresso")
+def modelo_progresso():
+    import time
+    p = dict(modelo.PROGRESSO)
+    fim = p["fim"] or time.time()
+    p["decorrido"] = round(fim - p["inicio"], 1) if p["inicio"] else 0
+    p["pct"] = p["feito"] / p["total"] if p["total"] else 0
+    # estimativa do que falta pelo ritmo ate agora
+    p["falta"] = round(p["decorrido"] / p["pct"] * (1 - p["pct"]), 0) if p["rodando"] and p["pct"] > 0.03 else None
+    p["nome"] = modelo.ESCOPOS.get(p["escopo"], "")
+    return jsonify(p)
+
+
+@app.route("/modelo/usar", methods=["POST"])
+def modelo_usar():
+    import config
+    e = request.form.get("escopo")
+    if e in modelo.ESCOPOS:
+        config.salvar({"modelo_escopo": e})
+    return redirect(url_for("pagina_modelo", escopo=e))
 
 
 # ---------------- Favoritos ----------------
@@ -901,5 +939,13 @@ def api_valor(marca, modelo, ano):
 
 if __name__ == "__main__":
     iniciar()
+    # modelo salvo com uma versao antiga das variaveis: treina de novo sozinho em segundo plano
+    try:
+        velhos = [e for e in modelo.ESCOPOS if modelo.disponivel() and modelo.precisa_treinar(e)]
+        if velhos:
+            print("Modelo de previsão desatualizado: treinando de novo em segundo plano (veja em Previsão)…")
+            modelo.iniciar_treino(velhos)
+    except Exception as e:
+        print("Não consegui treinar o modelo:", e)
     # host 0.0.0.0 = acessivel pelo celular na mesma Wi-Fi
     app.run(host="0.0.0.0", port=5000, debug=False)

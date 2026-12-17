@@ -5,6 +5,10 @@ from pathlib import Path
 ARQ = Path(__file__).parent / "config.json"
 
 PADRAO = {
+    # leiloes do Brasil todo: grava (sem fotos e sem ficha completa) os lotes desses tipos guardados em outros estados
+    "brasil_todo": True,
+    "brasil_tipos": ["Motos"],
+    "modelo_escopo": "vitoria",     # modelo usado nas previsoes: "vitoria" ou "brasil"
     "patio": 92,                    # patio principal (ao vivo): Vitoria de Santo Antao - PE
     "patios": [92],                 # leiloes gravados inteiros (todos os lotes)
     # de leiloes de OUTROS patios, grava so os veiculos guardados aqui (local fisico contem o texto)

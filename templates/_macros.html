@@ -1,1 +1,5 @@
 {% macro icone(nome, cls='ic') %}<svg class="{{ cls }}" aria-hidden="true"><use href="#i-{{ nome }}"/></svg>{% endmacro %}
+
+{% macro selo_certeza(c, valor=None) -%}
+{% if c %}<span class="certeza c-{{ c.nivel|lower|replace('é','e') }}" title="Em lotes parecidos com este, o modelo acertou o preço com até 15% de diferença em {{ (c.taxa * 100)|round|int }}% das vezes. Erro típico: {{ (c.erro_rel * 100)|round|int }}%{% if valor %} (cerca de R$ {{ '{:,.0f}'.format(valor * c.erro_rel).replace(',', '.') }}){% endif %}. Veículos iguais já vendidos: {{ c.iguais }}.">Certeza {{ c.nivel|lower }} · {{ (c.taxa * 100)|round|int }}%</span>{% endif %}
+{%- endmacro %}

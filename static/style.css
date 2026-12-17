@@ -430,3 +430,27 @@ main{min-width:0}.area{min-width:0}.painel{min-width:0}
 .painel.recolhido{margin-bottom:14px}
 .painel-cab .x{font-size:1.3rem}
 .link-resumo{cursor:pointer;color:var(--primaria-h);font-size:.88rem}
+
+/* abas Vitoria / Brasil todo */
+.abas-escopo{margin-bottom:14px}
+
+/* acompanhamento do treino */
+.treino{margin-bottom:18px;border-color:var(--primaria)}
+.treino .progresso{margin-top:10px}
+.treino .selo .spin{width:12px;height:12px;margin-right:6px;border-width:2px}
+.tr-linha{display:flex;justify-content:space-between;gap:10px;margin-top:6px;font-size:.85rem;color:var(--apagado)}
+.tr-linha b{color:var(--texto);font-family:'Fira Code',monospace}
+.tr-log{list-style:none;margin:12px 0 0;padding:10px 12px;max-height:180px;overflow:auto;background:var(--bg);border:1px solid var(--borda);border-radius:8px;font-size:.82rem;line-height:1.6}
+.tr-log time{display:inline-block;min-width:64px;color:var(--apagado);font-family:'Fira Code',monospace}
+.tr-log:empty{display:none}
+.selo.neg-s{background:rgba(244,63,94,.15);color:var(--neg)}
+
+/* certeza da previsao */
+.certeza{display:inline-flex;align-items:center;font-size:.75rem;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap;cursor:help}
+.certeza.c-alta{background:var(--pos-bg);color:var(--pos)}
+.certeza.c-media{background:#F5B83D1f;color:var(--lote)}
+.certeza.c-baixa{background:var(--neg-bg);color:var(--neg)}
+.cert-nota{grid-column:1/-1;margin:-4px 0 6px;font-size:.8rem}
+
+.dt-cert{white-space:nowrap}
+.link-cert{font-family:'Fira Sans',system-ui,sans-serif;font-size:.85rem;font-weight:600;white-space:nowrap}

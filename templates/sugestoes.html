@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icone %}
+{% from "_macros.html" import icone, selo_certeza %}
 {% block titulo %}Sugestões{% endblock %}
 {% block conteudo %}
 <div class="cabeca">
@@ -47,7 +47,7 @@
     </div>
     <div class="tile-stats">
       <span class="st">FIPE {{ l.valor_ref|brl100 }}</span>
-      {% if it.tip.base == 'modelo' %}<span class="st" title="Previsão do modelo de quanto o lote vai sair">{{ icone('modelo') }}Prevê {{ it.tip.previsto|brl100 }}</span>{% endif %}
+      {% if it.tip.base == 'modelo' %}<span class="st" title="Previsão do modelo de quanto o lote vai sair">{{ icone('modelo') }}Prevê {{ it.tip.previsto|brl100 }} ({{ it.tip.pct|pct }} da FIPE)</span> {{ selo_certeza(it.tip.certeza, it.tip.previsto) }}{% endif %}
       <span class="st">Agora {{ l.lance_atual|brl100 if l.lance_atual else 'sem lance' }}</span>
     </div>
   </a>

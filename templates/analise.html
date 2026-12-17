@@ -5,6 +5,10 @@
 <div class="cabeca cabeca-acao">
   <div>
     <h1>Análise de mercado</h1>
+    <div class="abas abas-escopo" aria-label="Região" style="margin:8px 0 4px">
+      <a href="{{ url_for('analise') }}" {% if not regiao %}aria-current="page"{% endif %}>Vitória</a>
+      <a href="{{ url_for('analise', regiao='brasil') }}" {% if regiao %}aria-current="page"{% endif %}>Brasil todo</a>
+    </div>
     <p class="sub">Todos os lotes do banco. Filtre à esquerda; todos os números e gráficos seguem os filtros. % FIPE = valor de arremate ÷ FIPE, só de lotes vendidos.</p>
   </div>
   <div style="display:flex;gap:8px">
@@ -126,7 +130,7 @@ let DADOS = [], F = {};
 const estado = { sel: {}, faixa: {}, busca: {}, cmp: 'cat', pv: { lin: 'tipo', col: 'cat', met: 'med' }, ord: { modelos: ['vend', -1], lotes: ['data', -1] } };
 
 // ---------- carregar ----------
-fetch('{{ url_for("api_analise") }}').then(r => r.json()).then(d => {
+fetch('{{ url_for("api_analise", regiao=regiao or None) }}').then(r => r.json()).then(d => {
   DADOS = d.map(r => {
     r.faixa_idade = r.idade == null ? 'Sem ano' : r.idade <= 2 ? '0–2 anos' : r.idade <= 5 ? '3–5 anos' : r.idade <= 10 ? '6–10 anos' : r.idade <= 15 ? '11–15 anos' : '16+ anos';
     const f = r.fipe || 0;
