@@ -457,3 +457,12 @@ main{min-width:0}.area{min-width:0}.painel{min-width:0}
 
 /* site online (so consulta) */
 .faixa-online{margin:0 0 16px;padding:8px 12px;border:1px solid var(--borda);border-radius:8px;background:var(--sup);color:var(--apagado);font-size:.82rem}
+
+/* tela de login do site online */
+.tela-entrar{display:grid;place-items:center;min-height:100vh;padding:20px}
+.entrar{width:100%;max-width:360px}
+.entrar form{display:grid;gap:10px;padding:24px}
+.entrar h1{margin:0}
+.entrar .sub{margin:0 0 6px}
+.entrar input{width:100%;font-size:16px}
+.entrar button{width:100%;margin-top:6px}

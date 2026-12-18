@@ -1,7 +1,7 @@
 from datetime import date
 from pathlib import Path
 
-from flask import Flask, jsonify, redirect, render_template, request, url_for
+from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 
 import fipe
 import mercado
@@ -32,16 +32,54 @@ def guarda_online():
         except Exception as e:
             return render_template("so_leitura.html", titulo="O site não conseguiu abrir o banco",
                                    msg=_explica_erro(e)), 500
-    senha = os.environ.get("SITE_SENHA")
-    if senha:
-        a = request.authorization
-        if not a or a.password != senha:
-            return Response("Precisa de senha.", 401, {"WWW-Authenticate": 'Basic realm="Arremate"'})
+    if _senha_site() and not session.get("ok") and request.endpoint not in ("entrar", "static"):
+        return redirect(url_for("entrar", volta=request.full_path if request.method == "GET" else "/"))
     # o que precisa do navegador (robo) ou do modelo so roda no PC
     if request.endpoint in ("modelo_treinar", "favoritos_conferir", "modelo_usar"):
         return render_template("so_leitura.html", msg="Isso usa o navegador ou o modelo, que ficam no PC. "
                                "Faça pelo Arremate do PC; o resultado aparece aqui na próxima sincronização."), 403
     return None
+
+
+def _senha_site():
+    import os
+    return (os.environ.get("SITE_SENHA") or "").strip()
+
+
+def _chave_sessao():
+    import hashlib
+    import os
+    base = os.environ.get("SECRET_KEY") or ("arremate:" + _senha_site())
+    return hashlib.sha256(base.encode("utf-8")).hexdigest()
+
+
+app.secret_key = _chave_sessao()
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                  SESSION_COOKIE_SECURE=ONLINE, PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 180)
+
+
+@app.route("/entrar", methods=["GET", "POST"])
+def entrar():
+    """Login do site online: so a senha (SITE_SENHA). Fica lembrado por 6 meses."""
+    import hmac
+    volta = request.values.get("volta") or "/"
+    if not volta.startswith("/") or volta.startswith("//"):
+        volta = "/"
+    erro = None
+    if request.method == "POST":
+        digitada = (request.form.get("senha") or "").strip()
+        if _senha_site() and hmac.compare_digest(digitada.encode("utf-8"), _senha_site().encode("utf-8")):
+            session.permanent = True
+            session["ok"] = True
+            return redirect(volta)
+        erro = "Senha errada."
+    return render_template("entrar.html", volta=volta, erro=erro)
+
+
+@app.route("/sair")
+def sair():
+    session.clear()
+    return redirect(url_for("entrar"))
 
 
 def _explica_erro(e):

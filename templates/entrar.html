@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Entrar · Arremate</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="tela-entrar">
+<main class="entrar">
+  <form method="post" class="painel">
+    <h1>Arremate</h1>
+    <p class="sub">Digite a senha do site.</p>
+    <input type="hidden" name="volta" value="{{ volta }}">
+    <label for="senha">Senha</label>
+    <input id="senha" name="senha" type="password" autocomplete="current-password" autocapitalize="off"
+           autocorrect="off" spellcheck="false" required autofocus>
+    {% if erro %}<p class="aviso" role="alert">{{ erro }}</p>{% endif %}
+    <button>Entrar</button>
+  </form>
+</main>
+</body>
+</html>
