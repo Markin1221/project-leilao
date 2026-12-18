@@ -9,10 +9,10 @@ reconstruido do zero em qualquer lugar (outro PC, ou o site na Vercel).
 Uso:
     python backup.py              exporta para dados/ e sobe para o GitHub (se configurado)
     python backup.py exportar     so exporta
-    python backup.py restaurar    recria o leilao.db a partir de dados/ (o banco atual vira leilao.db.antigo)
+    python backup.py restaurar    devolve para o banco (Postgres) tudo o que esta em dados/ (junta, nao apaga nada)
+    python backup.py migrar [arquivo.db]   copia um banco SQLite antigo (leilao.db) para o Postgres
 """
 import json
-import sqlite3
 import subprocess
 import sys
 from datetime import datetime
@@ -48,7 +48,9 @@ PARTES = {
 
 
 def _linha(row):
-    return json.dumps(dict(row), ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    d = dict(row)
+    d.pop("alterado", None)  # controle da sincronizacao, nao e dado
+    return json.dumps(d, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
 def _gravar(arq, linhas):
@@ -120,6 +122,7 @@ def _exportar_previsoes(log=print):
                                                 "certeza": modelo.certeza(l)}
         texto = json.dumps(saida, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
         arq = PASTA / "previsoes.json"
+        guardar_kv("previsoes", texto)  # o site le daqui
         antigo = arq.read_text(encoding="utf-8") if arq.exists() else ""
         # ignora a data de geracao ao comparar
         if antigo and json.loads(antigo).get("lotes") == json.loads(texto)["lotes"] \
@@ -166,65 +169,157 @@ def subir(log=print):
 
 
 def salvar(log=print):
-    """Chamado pelo robo no fim de cada atualizacao."""
+    """Chamado pelo robo no fim de cada atualizacao: manda o SQLite para o Postgres (site)
+    e guarda a copia em texto em dados/ no GitHub."""
     from config import carregar
+    import sincronizar
+    sincronizar.enviar(log=log)
     exportar(log=log)
     if carregar().get("backup_github", True):
         subir(log=log)
 
 
-# ---------------- restaurar ----------------
-def restaurar(destino=None, log=print):
-    """Cria um banco novo a partir de dados/*.jsonl."""
-    import db
-    destino = Path(destino or db.DB_PATH)
-    if not (PASTA / "lotes_leilao").exists() and not (PASTA / "lotes_leilao.jsonl").exists():
-        raise FileNotFoundError("Não achei o backup em dados/lotes_leilao/")
-    tmp = destino.with_name(destino.name + ".novo")
-    tmp.unlink(missing_ok=True)
-    antes = db.DB_PATH
-    db.DB_PATH = tmp
+# ---------------- valores soltos no banco (para o site online) ----------------
+def guardar_kv(chave, valor):
+    """Guarda no Postgres (se configurado): e de la que o site le."""
+    from db import conectar_pg, url_banco, ONLINE
+    if not (ONLINE or url_banco(obrigatorio=False)):
+        return
+    with conectar_pg() as con:
+        con.execute("""INSERT INTO kv (chave, valor, atualizado_em) VALUES (?,?,?) ON CONFLICT (chave)
+                       DO UPDATE SET valor=excluded.valor, atualizado_em=excluded.atualizado_em""",
+                    (chave, valor, datetime.now().isoformat(timespec="seconds")))
+
+
+def ler_kv(chave):
+    from db import conectar_pg
     try:
-        db.iniciar()  # cria todas as tabelas e colunas
-        con = sqlite3.connect(tmp)
-        con.execute("PRAGMA foreign_keys = OFF")
-        for arq in sorted(PASTA.glob("**/*.jsonl")):
-            tab = arq.parent.name if arq.parent != PASTA else arq.stem
-            cols_ok = {r[1] for r in con.execute(f"PRAGMA table_info({tab})")}
-            if not cols_ok:
-                continue
-            n = 0
-            nome = f"{tab}/{arq.stem}" if arq.parent != PASTA else tab
-            with arq.open(encoding="utf-8") as f:
-                for linha in f:
-                    if not linha.strip():
-                        continue
-                    d = {k: v for k, v in json.loads(linha).items() if k in cols_ok}
-                    con.execute(f"INSERT OR REPLACE INTO {tab} ({','.join(d)}) VALUES ({','.join('?' * len(d))})",
-                                list(d.values()))
-                    n += 1
-            log(f"  {nome}: {n}")
+        with conectar_pg() as con:
+            r = con.execute("SELECT valor FROM kv WHERE chave=?", (chave,)).fetchone()
+        return r[0] if r else None
+    except Exception:
+        return None
+
+
+# ---------------- importar (restaurar backup / migrar do SQLite) ----------------
+CHAVES = dict(TABELAS_LOTES, **TABELAS_PESSOAIS)
+COM_ID = ("motos", "gastos", "manutencoes")
+
+
+def _tipos(con, tab):
+    return {r[0]: r[1] for r in con.execute(
+        """SELECT column_name, data_type FROM information_schema.columns
+           WHERE table_name=? AND table_schema=current_schema()""", (tab,))}
+
+
+def _converter(v, tipo):
+    """Acerta o tipo (o SQLite aceitava qualquer coisa em qualquer coluna)."""
+    if v is None or v == "" and tipo != "text":
+        return None
+    try:
+        if tipo == "text":
+            return v if isinstance(v, str) else str(v)
+        if tipo in ("bigint", "integer", "smallint"):
+            return int(float(v))
+        if tipo in ("double precision", "real", "numeric"):
+            return float(v)
+    except (TypeError, ValueError):
+        return None
+    return v
+
+
+def importar_linhas(tab, linhas, log=print, lote=2000):
+    """Grava uma lista de dicts na tabela do POSTGRES (insere ou atualiza pela chave). Devolve quantas."""
+    from db import conectar_pg
+    con = conectar_pg()
+    tipos = _tipos(con, tab)
+    if not tipos:
+        log(f"  {tab}: tabela não existe no banco, pulando")
+        return 0
+    chave = CHAVES[tab]
+    total = 0
+    for i in range(0, len(linhas), lote):
+        parte = linhas[i:i + lote]
+        cols = [c for c in tipos if any(c in d for d in parte)]
+        dados = [tuple(_converter(d.get(c), tipos[c]) for c in cols) for d in parte]
+        atualiza = [c for c in cols if c not in [k.strip() for k in chave.split(",")]]
+        sql = (f"INSERT INTO {tab} ({','.join(cols)}) VALUES ({','.join(['%s'] * len(cols))}) "
+               f"ON CONFLICT ({chave}) " + (f"DO UPDATE SET {', '.join(f'{c}=excluded.{c}' for c in atualiza)}"
+                                             if atualiza else "DO NOTHING"))
+        with con.raw.cursor() as cur:
+            cur.executemany(sql, dados)
         con.commit()
-        con.close()
-    finally:
-        db.DB_PATH = antes
-    if destino.exists():
-        antigo = destino.with_name(destino.name + ".antigo")
-        antigo.unlink(missing_ok=True)
-        destino.rename(antigo)
-        log(f"Banco anterior guardado como {antigo.name}")
-    tmp.rename(destino)
-    log(f"Banco recriado: {destino}")
+        total += len(parte)
+    if tab in COM_ID:  # o proximo id continua depois do maior que veio
+        with conectar_pg() as c2:
+            c2.execute(f"SELECT setval(pg_get_serial_sequence('{tab}', 'id'), GREATEST((SELECT MAX(id) FROM {tab}), 1))")
+    return total
+
+
+def _ordem_tabelas(nomes):
+    # pais antes dos filhos (gastos e manutencoes apontam para motos)
+    return sorted(nomes, key=lambda t: (t not in ("motos", "lotes_leilao"), t))
+
+
+def restaurar(log=print):
+    """Junta no banco tudo o que esta em dados/ (insere o que falta, atualiza o que mudou)."""
+    from db import _iniciar_pg
+    _iniciar_pg()
+    if not PASTA.exists():
+        raise FileNotFoundError("Não achei a pasta dados/")
+    por_tab = {}
+    for arq in sorted(PASTA.glob("**/*.jsonl")):
+        tab = arq.parent.name if arq.parent != PASTA else arq.stem
+        if tab in CHAVES:
+            por_tab.setdefault(tab, []).append(arq)
+    for tab in _ordem_tabelas(por_tab):
+        linhas = []
+        for arq in por_tab[tab]:
+            with arq.open(encoding="utf-8") as f:
+                linhas += [json.loads(x) for x in f if x.strip()]
+        log(f"  {tab}: {importar_linhas(tab, linhas, log)}")
+    prev = PASTA / "previsoes.json"
+    if prev.exists():
+        guardar_kv("previsoes", prev.read_text(encoding="utf-8"))
+    log("Backup devolvido para o banco.")
+
+
+def migrar(arquivo=None, log=print):
+    """Copia um banco SQLite (o leilao.db antigo) inteiro para o Postgres."""
+    import sqlite3
+    from db import _iniciar_pg
+    arquivo = Path(arquivo or RAIZ / "leilao.db")
+    if not arquivo.exists():
+        raise FileNotFoundError(f"Não achei {arquivo}")
+    _iniciar_pg()
+    src = sqlite3.connect(f"file:{arquivo}?mode=ro", uri=True)
+    src.row_factory = sqlite3.Row
+    existentes = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for tab in _ordem_tabelas([t for t in CHAVES if t in existentes]):
+        linhas = [dict(r) for r in src.execute(f"SELECT * FROM {tab}")]
+        log(f"  {tab}: {importar_linhas(tab, linhas, log)} de {len(linhas)}")
+    src.close()
+    log("Migração concluída.")
+
+
+def sincronizar_config():
+    """Manda o config.json do PC para o banco, para o site online usar os mesmos custos e ajustes."""
+    from config import carregar
+    guardar_kv("config", json.dumps(carregar(), ensure_ascii=False))
 
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "salvar"
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+    import db
+    db.usar_local()  # o backup sai do SQLite do PC
     if cmd == "exportar":
         exportar()
     elif cmd == "restaurar":
         restaurar()
+    elif cmd == "migrar":
+        migrar(sys.argv[2] if len(sys.argv) > 2 else None)
     elif cmd == "salvar":
         salvar()
     else:

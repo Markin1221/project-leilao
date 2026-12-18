@@ -80,8 +80,11 @@ def atualizar_precos(page, motos, log=print):
             continue
         r = resumir(anuncios) or {"mediana": None, "n": 0, "minimo": None, "maximo": None}
         with conectar() as con:
-            con.execute("""INSERT OR REPLACE INTO precos_mercado
-                           (chave, consulta, mediana, n, minimo, maximo, atualizado_em) VALUES (?,?,?,?,?,?,?)""",
+            con.execute("""INSERT INTO precos_mercado
+                           (chave, consulta, mediana, n, minimo, maximo, atualizado_em) VALUES (?,?,?,?,?,?,?)
+                           ON CONFLICT (chave) DO UPDATE SET consulta=excluded.consulta, mediana=excluded.mediana,
+                           n=excluded.n, minimo=excluded.minimo, maximo=excluded.maximo,
+                           atualizado_em=excluded.atualizado_em""",
                         (k, url, r["mediana"], r["n"], r["minimo"], r["maximo"],
                          datetime.now().isoformat(timespec="seconds")))
         log(f"  OLX-PE {marca} {modelo} {ano}: {r['n']} anúncios, mediana {r['mediana']}")

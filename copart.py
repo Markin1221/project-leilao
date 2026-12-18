@@ -192,17 +192,18 @@ def salvar_lote(con, l, data_leilao, aid, det=None, fora=False):
             tipo_veiculo, lote_no_leilao, chassi, tipo_documento, motor, bruto_lista, fora_regiao)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(ln) DO UPDATE SET
-            valor_final=CASE WHEN excluded.data_leilao > data_leilao THEN NULL ELSE valor_final END,
-            vendido=CASE WHEN excluded.data_leilao > data_leilao THEN NULL ELSE vendido END,
-            status_final=CASE WHEN excluded.data_leilao > data_leilao THEN NULL ELSE status_final END,
-            auction_id=COALESCE(excluded.auction_id, auction_id), data_leilao=excluded.data_leilao,
+            valor_final=CASE WHEN excluded.data_leilao > lotes_leilao.data_leilao THEN NULL ELSE lotes_leilao.valor_final END,
+            vendido=CASE WHEN excluded.data_leilao > lotes_leilao.data_leilao THEN NULL ELSE lotes_leilao.vendido END,
+            status_final=CASE WHEN excluded.data_leilao > lotes_leilao.data_leilao THEN NULL ELSE lotes_leilao.status_final END,
+            auction_id=COALESCE(excluded.auction_id, lotes_leilao.auction_id), data_leilao=excluded.data_leilao,
             lance_atual=excluded.lance_atual, condicao=excluded.condicao, dano=excluded.dano,
             local_fisico=excluded.local_fisico, valor_ref=excluded.valor_ref,
-            versao=COALESCE(excluded.versao, versao), km=COALESCE(excluded.km, km),
-            obs=COALESCE(excluded.obs, obs), tipo_veiculo=excluded.tipo_veiculo,
+            versao=COALESCE(excluded.versao, lotes_leilao.versao), km=COALESCE(excluded.km, lotes_leilao.km),
+            obs=COALESCE(excluded.obs, lotes_leilao.obs), tipo_veiculo=excluded.tipo_veiculo,
             lote_no_leilao=excluded.lote_no_leilao, tipo_documento=excluded.tipo_documento,
             bruto_lista=excluded.bruto_lista, atualizado_em=excluded.atualizado_em,
-            fora_regiao=MIN(COALESCE(fora_regiao, 0), excluded.fora_regiao)
+            fora_regiao=CASE WHEN COALESCE(lotes_leilao.fora_regiao, 0) < excluded.fora_regiao
+                              THEN COALESCE(lotes_leilao.fora_regiao, 0) ELSE excluded.fora_regiao END
     """, (l["ln"], aid, data_leilao, l.get("ld"), l.get("mkn"), l.get("lm"), det.get("version"),
           l.get("lcy"), l.get("manufactureYear"), km if km else None, l.get("lossType"),
           l.get("damageClassification"), l.get("drivabilityRating"), l.get("yn"),
@@ -279,7 +280,8 @@ def salvar_fotos(page, con, ln, baixar=True):
                     log(f"    foto {ln}/{falha}")
     for seq in seqs:
         arq = f"{ln}/{seq:02d}.jpg" if destino[seq].exists() else None
-        con.execute("INSERT OR REPLACE INTO fotos (ln, seq, url_vga, url_hd, arquivo) VALUES (?,?,?,?,?)",
+        con.execute("""INSERT INTO fotos (ln, seq, url_vga, url_hd, arquivo) VALUES (?,?,?,?,?) ON CONFLICT (ln, seq)
+                       DO UPDATE SET url_vga=excluded.url_vga, url_hd=excluded.url_hd, arquivo=excluded.arquivo""",
                     (ln, seq, vga.get(seq), hd.get(seq), arq))
     con.execute("UPDATE lotes_leilao SET n_fotos=? WHERE ln=?", (len(seqs), ln))
 
@@ -612,7 +614,7 @@ def registrar_rodada(page, lei, agora, pendentes):
     with conectar() as con:
         for ln, l in agora.items():
             salvar_lote(con, l, lei["data"], lei["aid"])
-            con.execute("INSERT INTO lances_hist (ln, ts, lance) VALUES (?,?,?)",
+            con.execute("INSERT INTO lances_hist (ln, ts, lance) VALUES (?,?,?) ON CONFLICT DO NOTHING",
                         (ln, datetime.now().isoformat(timespec="seconds"), float(l.get("hb") or 0)))
             pendentes[ln] = True
         # moto que sumiu da lista = ja foi leiloada
@@ -620,6 +622,18 @@ def registrar_rodada(page, lei, agora, pendentes):
             finalizar(con, page, ln, "saiu da lista")
             del pendentes[ln]
             time.sleep(1)
+    # durante o leilao, manda para o site a cada 5 minutos (da para acompanhar pelo celular)
+    global _ultimo_envio
+    if time.time() - _ultimo_envio > 300:
+        _ultimo_envio = time.time()
+        try:
+            import sincronizar
+            sincronizar.enviar(log=lambda *a: None)
+        except Exception as e:
+            log(f"Sincronização durante o leilão falhou: {e}")
+
+
+_ultimo_envio = 0.0
 
 
 def mostrar_lote(texto):
@@ -655,6 +669,14 @@ def principal():
     if cmd in ("atualizar", "ao-vivo", "resultados", "favoritos"):
         trava(cmd)
         nao_dormir(True)
+        # o robo grava no SQLite do PC; antes, pega do site (Postgres) seus favoritos e dados
+        import db
+        db.usar_local()
+        try:
+            import sincronizar
+            sincronizar.receber(log=log)
+        except Exception as e:
+            log(f"Sincronização (receber) falhou: {e}")
     if cmd == "atualizar":
         atualizar()
     elif cmd == "ao-vivo":
@@ -673,8 +695,8 @@ def principal():
     else:
         print(__doc__)
         return
-    if cmd in ("atualizar", "ao-vivo", "resultados"):
-        # backup leve do banco em dados/ (JSONL) e envio para o GitHub
+    if cmd in ("atualizar", "ao-vivo", "resultados", "favoritos"):
+        # manda para o site (Postgres) e guarda o backup leve em dados/ (JSONL) no GitHub
         try:
             import backup
             backup.salvar(log=log)

@@ -45,7 +45,7 @@
     <a class="topo-acao" href="{{ url_for('sugestoes') }}">{{ icone('alvo') }}<span>Próximo leilão</span></a>
   </header>
   <main id="conteudo">
-    {% if online %}<p class="faixa-online">Versão online, só para consulta. Dados de {{ (online_atualizado or '')[:10]|data_br }} às {{ (online_atualizado or '')[11:16] }}. Para registrar compras, gastos ou treinar o modelo, use o PC.</p>{% endif %}
+    {% if online %}<p class="faixa-online">Versão online. Lotes atualizados pelo PC em {{ (online_atualizado or '')[:10]|data_br }} às {{ (online_atualizado or '')[11:16] }}.</p>{% endif %}
     {% block conteudo %}{% endblock %}</main>
 </div>
 <script>

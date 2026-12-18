@@ -51,9 +51,20 @@ _prontas = {}
 
 def prontas():
     """Previsoes ja calculadas no PC (dados/previsoes.json). O site online usa isto, sem rodar o modelo."""
-    if "d" not in _prontas:
+    import time
+    if "d" not in _prontas or time.time() - _prontas.get("t", 0) > 300:
+        _prontas["t"] = time.time()
+        texto = None
         try:
-            _prontas["d"] = json.loads((Path(__file__).parent / "dados" / "previsoes.json").read_text(encoding="utf-8"))
+            from db import usa_postgres
+            if usa_postgres():
+                from backup import ler_kv
+                texto = ler_kv("previsoes")
+        except Exception:
+            texto = None
+        try:
+            texto = texto or (Path(__file__).parent / "dados" / "previsoes.json").read_text(encoding="utf-8")
+            _prontas["d"] = json.loads(texto)
         except (OSError, ValueError):
             _prontas["d"] = None
     return _prontas["d"]
@@ -114,7 +125,8 @@ def _dados_treino(escopo="vitoria"):
     import pandas as pd
     filtro = f" AND {SO_REGIAO}" if escopo == "vitoria" else ""
     with conectar() as con:
-        df = pd.read_sql("SELECT * FROM lotes_leilao WHERE vendido=1 AND valor_final>0 AND valor_ref>0" + filtro, con)
+        rows = con.execute("SELECT * FROM lotes_leilao WHERE vendido=1 AND valor_final>0 AND valor_ref>0" + filtro).fetchall()
+    df = pd.DataFrame([dict(r) for r in rows])
     df["fora_regiao"] = df["fora_regiao"].fillna(0).astype(int)
     df["pct"] = df["valor_final"] / df["valor_ref"]
     # tira valores claramente errados (lance simbolico, erro de cadastro)
@@ -169,6 +181,13 @@ def iniciar_treino(escopos):
                     erros.append(str(ex))
                     _passo(msg=f"Erro: {ex}")
                 P["feito"] = base + PASSOS
+            if P["resultados"]:
+                try:  # previsoes novas para o site online
+                    import backup
+                    backup._exportar_previsoes(log=lambda m: _passo(msg=m))
+                    _passo(msg="Previsões enviadas para o site.")
+                except Exception as ex:
+                    _passo(msg=f"Previsões não foram para o site: {ex}")
         finally:
             P.update(rodando=False, fim=_time.time(), etapa="Concluído" if not erros else "Terminou com erro",
                      erro=" ".join(erros) or None)
@@ -396,7 +415,7 @@ def prontidao(escopo="vitoria"):
     with conectar() as con:
         total = con.execute("""SELECT COUNT(*) FROM lotes_leilao WHERE vendido=1 AND valor_final>0 AND valor_ref>0
                                AND valor_final/valor_ref BETWEEN 0.03 AND 1.2""" + f).fetchone()[0]
-        leiloes = con.execute("""SELECT data_leilao, COUNT(*), SUM(vendido=1) FROM lotes_leilao
+        leiloes = con.execute("""SELECT data_leilao, COUNT(*), COUNT(*) FILTER (WHERE vendido=1) FROM lotes_leilao
                                  WHERE data_leilao>=? AND data_leilao<?""" + f + """ GROUP BY data_leilao HAVING COUNT(*)>=20""",
                               (inicio, hoje.isoformat())).fetchall()
         por_tipo = con.execute("""SELECT COALESCE(tipo_veiculo,'Sem tipo'), COUNT(*),

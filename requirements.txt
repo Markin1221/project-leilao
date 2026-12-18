@@ -1,2 +1,3 @@
 # site (o que a Vercel instala). O PC usa requirements-pc.txt, que inclui este.
 flask>=3.0
+psycopg[binary]>=3.2

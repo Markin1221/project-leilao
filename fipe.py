@@ -20,7 +20,8 @@ def _get(path):
         dados = json.loads(r.read().decode("utf-8"))
     with conectar() as con:
         con.execute(
-            "INSERT OR REPLACE INTO fipe_cache VALUES (?,?,?)",
+            """INSERT INTO fipe_cache (url, resposta, salvo_em) VALUES (?,?,?) ON CONFLICT (url)
+               DO UPDATE SET resposta=excluded.resposta, salvo_em=excluded.salvo_em""",
             (url, json.dumps(dados), datetime.now().isoformat()),
         )
     return dados

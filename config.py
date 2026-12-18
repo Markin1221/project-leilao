@@ -47,14 +47,43 @@ PADRAO = {
 }
 
 
+_cache = {"t": 0, "v": {}}
+
+
+def _do_banco():
+    """No site online: o config.json do PC, que o robo manda para o banco a cada sincronizacao."""
+    import time
+    if time.time() - _cache["t"] > 60:
+        try:
+            from backup import ler_kv
+            _cache["v"] = json.loads(ler_kv("config") or "{}")
+        except Exception:
+            _cache["v"] = {}
+        _cache["t"] = time.time()
+    return dict(_cache["v"])
+
+
 def salvar(alteracoes):
-    """Grava chaves no config.json sem mexer no resto."""
+    """Grava chaves no config.json sem mexer no resto (online: no banco)."""
+    from db import ONLINE
+    if ONLINE:
+        from backup import guardar_kv
+        dados = _do_banco()
+        dados.update(alteracoes)
+        guardar_kv("config", json.dumps(dados, ensure_ascii=False))
+        _cache["t"] = 0
+        return
     dados = json.loads(ARQ.read_text(encoding="utf-8")) if ARQ.exists() else dict(PADRAO)
     dados.update(alteracoes)
     ARQ.write_text(json.dumps(dados, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def carregar():
+    from db import ONLINE
+    if ONLINE:
+        cfg = json.loads(json.dumps(PADRAO))
+        cfg.update(_do_banco())
+        return cfg
     if not ARQ.exists():
         try:
             ARQ.write_text(json.dumps(PADRAO, indent=2, ensure_ascii=False), encoding="utf-8")

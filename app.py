@@ -26,8 +26,10 @@ def guarda_online():
         a = request.authorization
         if not a or a.password != senha:
             return Response("Precisa de senha.", 401, {"WWW-Authenticate": 'Basic realm="Arremate"'})
-    if request.method != "GET":
-        return render_template("so_leitura.html"), 403
+    # o que precisa do navegador (robo) ou do modelo so roda no PC
+    if request.endpoint in ("modelo_treinar", "favoritos_conferir", "modelo_usar"):
+        return render_template("so_leitura.html", msg="Isso usa o navegador ou o modelo, que ficam no PC. "
+                               "Faça pelo Arremate do PC; o resultado aparece aqui na próxima sincronização."), 403
     return None
 
 
@@ -35,7 +37,6 @@ def guarda_online():
 def dados_online():
     if not ONLINE:
         return {"online": False}
-    p = modelo.prontas() or {}
     with conectar() as con:
         ult = con.execute("SELECT MAX(atualizado_em) FROM lotes_leilao").fetchone()[0]
     return {"online": True, "online_atualizado": ult}
@@ -91,12 +92,12 @@ def painel():
         "margem": (sum(m["lucro"] for m in vendidas) / (sum(m["custo"] for m in vendidas) or 1)) if vendidas else 0,
     }
     with conectar() as con:
-        prox = con.execute("""SELECT data_leilao, COUNT(*), SUM(tipo_veiculo='Motos') FROM lotes_leilao
+        prox = con.execute("""SELECT data_leilao, COUNT(*), COUNT(*) FILTER (WHERE tipo_veiculo='Motos') FROM lotes_leilao
                               WHERE data_leilao>=? AND valor_final IS NULL AND COALESCE(fora_regiao,0)=0
                               GROUP BY 1 ORDER BY 1 LIMIT 3""",
                            (hoje(),)).fetchall()
         desde = date.fromordinal(date.today().toordinal() - 30).isoformat()
-        merc = con.execute("""SELECT COUNT(*), SUM(vendido=1), SUM(vendido=0) FROM lotes_leilao
+        merc = con.execute("""SELECT COUNT(*), COUNT(*) FILTER (WHERE vendido=1), COUNT(*) FILTER (WHERE vendido=0) FROM lotes_leilao
                               WHERE data_leilao>=? AND data_leilao<=? AND COALESCE(fora_regiao,0)=0""", (desde, hoje())).fetchone()
         pcts = sorted(r[0] for r in con.execute("""SELECT valor_final/valor_ref FROM lotes_leilao WHERE vendido=1
                       AND valor_ref>0 AND data_leilao>=? AND valor_final/valor_ref BETWEEN 0.03 AND 1.2
@@ -465,8 +466,8 @@ def veiculos():
         where.append("vendido=0")
     elif situacao == "aberto":
         where.append("valor_final IS NULL")
-    ordens = {"data": "data_leilao DESC, lote_no_leilao, ln", "final": "valor_final DESC",
-              "ref": "valor_ref DESC", "pct": "valor_final / NULLIF(valor_ref,0) DESC", "nome": "descricao"}
+    ordens = {"data": "data_leilao DESC, lote_no_leilao, ln", "final": "valor_final DESC NULLS LAST",
+              "ref": "valor_ref DESC NULLS LAST", "pct": "valor_final / NULLIF(valor_ref,0) DESC NULLS LAST", "nome": "descricao"}
     ordem = ordens.get(a.get("ord"), ordens["data"])
     pagina = max(int(a.get("p", 1) or 1), 1)
     with conectar() as con:
@@ -483,7 +484,7 @@ def veiculos():
         }
         miniaturas = {r[0]: r[1] for r in con.execute(
             "SELECT ln, arquivo FROM fotos WHERE seq=1 AND arquivo IS NOT NULL AND ln IN (%s)"
-            % ",".join(str(l["ln"]) for l in lotes) if lotes else "SELECT 1, 1 WHERE 0")}
+            % ",".join(str(l["ln"]) for l in lotes) if lotes else "SELECT 1, 1 WHERE 1=0")}
     return render_template("veiculos.html", lotes=lotes, total=total, pagina=pagina, a=a, opcoes=opcoes,
                            paginas=(total + 49) // 50, miniaturas=miniaturas,
                            media_final=(soma_final / n_final) if n_final else None, n_final=n_final)
@@ -727,14 +728,16 @@ def favorito_adicionar():
         return redirect(url_for("favoritos", erro="Cole o link ou o código do lote."))
     with conectar() as con:
         tem = con.execute("SELECT 1 FROM lotes_leilao WHERE ln=?", (ln,)).fetchone()
-    if not tem:  # lote que nao esta no banco: busca na Copart
+    if not tem and ONLINE:  # online nao tem navegador: o robo do PC busca os dados na proxima rodada
+        pass
+    elif not tem:  # lote que nao esta no banco: busca na Copart
         try:
             if not copart.importar_lote(ln):
                 return redirect(url_for("favoritos", erro=f"Lote {ln} não encontrado na Copart."))
         except Exception as e:
             return redirect(url_for("favoritos", erro=f"Não consegui buscar o lote {ln}: {e}"))
     with conectar() as con:
-        con.execute("INSERT OR IGNORE INTO favoritos (ln, criado_em, nota) VALUES (?,?,?)",
+        con.execute("INSERT INTO favoritos (ln, criado_em, nota) VALUES (?,?,?) ON CONFLICT (ln) DO NOTHING",
                     (ln, date.today().isoformat(), request.form.get("nota") or None))
     volta = request.form.get("volta")
     return redirect(volta if volta and volta.startswith("/") else url_for("favoritos", msg=f"Lote {ln} nos favoritos."))
@@ -803,7 +806,8 @@ def api_anotacoes_salvar(ln, seq):
         return jsonify({"ok": False, "erro": "desenho inválido"}), 400
     with conectar() as con:
         if tracos:
-            con.execute("INSERT OR REPLACE INTO anotacoes (ln, seq, dados, atualizado_em) VALUES (?,?,?,?)",
+            con.execute("""INSERT INTO anotacoes (ln, seq, dados, atualizado_em) VALUES (?,?,?,?) ON CONFLICT (ln, seq)
+                           DO UPDATE SET dados=excluded.dados, atualizado_em=excluded.atualizado_em""",
                         (ln, seq, _json.dumps(tracos), date.today().isoformat()))
         else:
             con.execute("DELETE FROM anotacoes WHERE ln=? AND seq=?", (ln, seq))
@@ -833,7 +837,7 @@ def eh_carro(con, m):
 
 def situacao_manutencao(con, m):
     """Ultimo registro de cada servico, km atual e quanto falta para a proxima troca."""
-    regs = con.execute("SELECT * FROM manutencoes WHERE moto_id=? ORDER BY data DESC, km DESC, id DESC",
+    regs = con.execute("SELECT * FROM manutencoes WHERE moto_id=? ORDER BY data DESC NULLS LAST, km DESC NULLS LAST, id DESC",
                        (m["id"],)).fetchall()
     km_atual = max([m["km_atual"] or 0] + [r["km"] or 0 for r in regs]) or None
     vistos, itens = set(), []
@@ -908,7 +912,7 @@ def _salvar_manutencao(con, mid, f, existente=None):
         con.execute("""INSERT INTO manutencoes (moto_id, servico, data, km, proxima_km, proxima_data, valor, gasto_id,
                        obs, intervalo_km, meses) VALUES (?,?,?,?,?,?,?,?,?,?,?)""", campos)
     if km is not None:  # o km do veiculo nunca volta para tras
-        con.execute("UPDATE motos SET km_atual=MAX(COALESCE(km_atual,0), ?) WHERE id=?", (km, mid))
+        con.execute("UPDATE motos SET km_atual=CASE WHEN COALESCE(km_atual,0) > ? THEN km_atual ELSE ? END WHERE id=?", (km, km, mid))
 
 
 @app.route("/motos/<int:mid>/manutencao", methods=["POST"])

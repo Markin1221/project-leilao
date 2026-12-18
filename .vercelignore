@@ -4,5 +4,7 @@
 /fotos/
 /modelo/
 leilao.db*
+.env
+dados/
 robo.log
 .venv/
