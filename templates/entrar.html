@@ -36,10 +36,10 @@
     {% if modo == 'trocar' %}
     <h2>{{ 'Crie sua senha' if obrigatorio else 'Trocar senha' }}</h2>
     <p class="sub">{% if obrigatorio %}Você entrou com a senha inicial. Escolha uma senha nova para continuar.{% else %}Conta @{{ conta.usuario }}.{% endif %}</p>
-    <form method="post" novalidate>
-      <label>Senha atual<input name="atual" type="password" autocomplete="current-password" required autofocus></label>
-      <label>Senha nova<input name="senha" type="password" autocomplete="new-password" minlength="6" required></label>
-      <label>Repita a senha nova<input name="senha2" type="password" autocomplete="new-password" minlength="6" required></label>
+    <form method="post">
+      <div class="campo"><label for="c-atual">Senha atual</label><input id="c-atual" name="atual" type="password" autocomplete="current-password" required></div>
+      <div class="campo"><label for="c-senha">Senha nova</label><input id="c-senha" name="senha" type="password" autocomplete="new-password" minlength="6" required></div>
+      <div class="campo"><label for="c-senha2">Repita a senha nova</label><input id="c-senha2" name="senha2" type="password" autocomplete="new-password" minlength="6" required></div>
       {% if erro %}<p class="aviso" role="alert">{{ icone('alerta') }}{{ erro }}</p>{% endif %}
       <button>Salvar senha</button>
       <p class="entrada-troca">{% if not obrigatorio %}<a href="{{ url_for('painel') }}">Voltar</a> · {% endif %}<a href="{{ url_for('sair') }}">Sair da conta</a></p>
@@ -49,18 +49,17 @@
       <a role="tab" href="{{ url_for('entrar') }}" {% if modo == 'entrar' %}aria-current="page"{% endif %}>Entrar</a>
       <a role="tab" href="{{ url_for('cadastrar') }}" {% if modo == 'cadastrar' %}aria-current="page"{% endif %}>Criar conta</a>
     </div>
-    <form method="post" novalidate>
+    <form method="post">
       {% if modo == 'entrar' %}<input type="hidden" name="volta" value="{{ volta }}">{% endif %}
       {% if modo == 'cadastrar' %}
-      <label>Seu nome<input name="nome" value="{{ nome or '' }}" autocomplete="name" placeholder="Como aparece no menu"></label>
+      <div class="campo"><label for="c-nome">Seu nome</label><input id="c-nome" name="nome" value="{{ nome or '' }}" autocomplete="name" placeholder="Como aparece no menu"></div>
       {% endif %}
-      <label>Usuário<input name="usuario" value="{{ usuario or '' }}" autocomplete="username" autocapitalize="none"
-             autocorrect="off" spellcheck="false" required {% if not usuario %}autofocus{% endif %}
-             {% if modo == 'cadastrar' %}placeholder="letras e números, sem espaço"{% endif %}></label>
-      <label>Senha<input name="senha" type="password" autocomplete="{{ 'current-password' if modo == 'entrar' else 'new-password' }}"
-             required {% if usuario %}autofocus{% endif %}></label>
+      <div class="campo"><label for="c-usuario">Usuário</label><input id="c-usuario" name="usuario" value="{{ usuario or '' }}" autocomplete="username" autocapitalize="none" spellcheck="false" required
+             {% if modo == 'cadastrar' %}placeholder="letras e números, sem espaço"{% endif %}></div>
+      <div class="campo"><label for="c-senha">Senha</label><input id="c-senha" name="senha" type="password" autocomplete="{{ 'current-password' if modo == 'entrar' else 'new-password' }}"
+             required></div>
       {% if modo == 'cadastrar' %}
-      <label>Repita a senha<input name="senha2" type="password" autocomplete="new-password" required></label>
+      <div class="campo"><label for="c-senha2">Repita a senha</label><input id="c-senha2" name="senha2" type="password" autocomplete="new-password" required></div>
       {% endif %}
       {% if erro %}<p class="aviso" role="alert">{{ icone('alerta') }}{{ erro }}</p>{% endif %}
       <button>{{ 'Entrar' if modo == 'entrar' else 'Criar conta' }}</button>

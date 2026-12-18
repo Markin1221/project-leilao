@@ -472,9 +472,9 @@ main{min-width:0}.area{min-width:0}.painel{min-width:0}
 .conta .conta-link:last-of-type{grid-column:2;margin-top:-2px}
 
 /* ---------- entrar / criar conta / trocar senha ---------- */
-.tela-entrar{display:block;padding:0;min-height:100vh;margin:0;background:
+.tela-entrar{display:block;padding:0;min-height:100vh;min-height:100dvh;margin:0;background:
   radial-gradient(1200px 600px at -10% -20%,#3B82F614,transparent 60%),var(--bg)}
-.entrada{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-height:100vh}
+.entrada{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-height:100vh;min-height:100dvh}
 .entrada-marca{position:relative;display:flex;flex-direction:column;justify-content:center;gap:18px;
   padding:56px clamp(28px,6vw,88px);border-right:1px solid var(--borda);overflow:hidden;
   background:repeating-linear-gradient(135deg,transparent 0 22px,#ffffff04 22px 23px),var(--bg-2)}
@@ -495,7 +495,8 @@ main{min-width:0}.area{min-width:0}.painel{min-width:0}
 .entrada-form{display:flex;flex-direction:column;justify-content:center;width:100%;max-width:420px;margin:0 auto;padding:48px 24px}
 .entrada-form h2{margin:0 0 4px;font-size:1.5rem}
 .entrada-form form{display:grid;gap:14px;margin-top:18px}
-.entrada-form label{display:grid;gap:6px;font-size:.85rem;font-weight:500;color:var(--apagado)}
+.entrada-form .campo{display:grid;gap:6px}
+.entrada-form label{font-size:.85rem;font-weight:500;color:var(--apagado)}
 .entrada-form input{width:100%;min-height:46px;font-size:16px}
 .entrada-form button{min-height:46px;margin-top:4px;font-size:1rem}
 .entrada-form .aviso{display:flex;gap:8px;align-items:center;margin:0}
