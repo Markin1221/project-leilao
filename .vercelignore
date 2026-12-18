@@ -1,0 +1,8 @@
+# o site online nao precisa disto
+*.bat
+/perfil_*/
+/fotos/
+/modelo/
+leilao.db*
+robo.log
+.venv/

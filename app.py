@@ -8,10 +8,38 @@ import mercado
 import modelo
 from config import carregar
 from calc import CATEGORIAS, analisar, brl, padroes, parse_br
-from db import SO_REGIAO, conectar, iniciar
+from db import ONLINE, SO_REGIAO, conectar, iniciar
 
 app = Flask(__name__)
 app.config["TEMPLATES_AUTO_RELOAD"] = True
+
+
+# ---------------- site online (Vercel): so leitura e com senha ----------------
+@app.before_request
+def guarda_online():
+    if not ONLINE:
+        return None
+    import os
+    from flask import Response
+    senha = os.environ.get("SITE_SENHA")
+    if senha:
+        a = request.authorization
+        if not a or a.password != senha:
+            return Response("Precisa de senha.", 401, {"WWW-Authenticate": 'Basic realm="Arremate"'})
+    if request.method != "GET":
+        return render_template("so_leitura.html"), 403
+    return None
+
+
+@app.context_processor
+def dados_online():
+    if not ONLINE:
+        return {"online": False}
+    p = modelo.prontas() or {}
+    with conectar() as con:
+        ult = con.execute("SELECT MAX(atualizado_em) FROM lotes_leilao").fetchone()[0]
+    return {"online": True, "online_atualizado": ult}
+
 app.jinja_env.auto_reload = True
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 app.jinja_env.filters["brl"] = brl
@@ -498,7 +526,13 @@ def ficha_lote(ln):
 @app.route("/fotos/<path:arq>")
 def foto(arq):
     from flask import send_from_directory
-    return send_from_directory(Path(__file__).parent / "fotos", arq)
+    pasta = Path(__file__).parent / "fotos"
+    if not (pasta / arq).exists():  # site online (fotos nao vao pro GitHub): abre direto da Copart
+        with conectar() as con:
+            r = con.execute("SELECT url_hd, url_vga FROM fotos WHERE arquivo=?", (arq,)).fetchone()
+        if r and (r[0] or r[1]):
+            return redirect(r[0] or r[1])
+    return send_from_directory(pasta, arq)
 
 
 @app.route("/historico")
@@ -517,8 +551,18 @@ def historico():
 def lote_link():
     """Cola o link ou o codigo de um lote de qualquer patio: grava no banco e abre a ficha com a previsao.
     Com ?calc=1 abre direto na calculadora."""
+    import re
+    m = re.search(r"(\d{5,})", request.args.get("l", ""))
+    ln = int(m.group(1)) if m else None
+    if ONLINE and ln:  # online nao da para buscar na Copart: so abre se ja estiver no banco
+        with conectar() as con:
+            tem = con.execute("SELECT 1 FROM lotes_leilao WHERE ln=?", (ln,)).fetchone()
+        if tem and not request.args.get("calc"):
+            return redirect(url_for("ficha_lote", ln=ln))
+        if not tem:
+            return render_template("so_leitura.html", msg=f"O lote {ln} ainda não está no banco. "
+                                   "Importe pelo PC; ele aparece aqui depois do próximo backup."), 404
     import copart
-    ln = copart.num_lote(request.args.get("l", ""))
     if not ln:
         return redirect(url_for("sugestoes"))
     if request.args.get("calc"):

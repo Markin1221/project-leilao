@@ -1,12 +1,12 @@
 .venv/
 __pycache__/
-leilao.db
+leilao.db*
 perfil_copart/
 config.json
 robo.log
 debug_olx.*
-fotos/
+/fotos/
 .*.lock
-modelo/
+/modelo/
 perfil_site/
 perfil_atualizar/

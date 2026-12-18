@@ -454,3 +454,6 @@ main{min-width:0}.area{min-width:0}.painel{min-width:0}
 
 .dt-cert{white-space:nowrap}
 .link-cert{font-family:'Fira Sans',system-ui,sans-serif;font-size:.85rem;font-weight:600;white-space:nowrap}
+
+/* site online (so consulta) */
+.faixa-online{margin:0 0 16px;padding:8px 12px;border:1px solid var(--borda);border-radius:8px;background:var(--sup);color:var(--apagado);font-size:.82rem}

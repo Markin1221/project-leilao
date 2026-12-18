@@ -46,6 +46,19 @@ NOMES = {"tipo_veiculo": "Tipo", "categoria": "Condição do lote", "dano": "Mon
          "tem_chave": "Tem chave", "patio_leilao": "Pátio do leilão", "uf": "Estado do veículo", "lance_pre": "Lance antes do leilão"}
 
 
+_prontas = {}
+
+
+def prontas():
+    """Previsoes ja calculadas no PC (dados/previsoes.json). O site online usa isto, sem rodar o modelo."""
+    if "d" not in _prontas:
+        try:
+            _prontas["d"] = json.loads((Path(__file__).parent / "dados" / "previsoes.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _prontas["d"] = None
+    return _prontas["d"]
+
+
 def disponivel():
     try:
         import sklearn  # noqa: F401
@@ -289,6 +302,8 @@ def _tabela_certeza(df, pred, y):
 def certeza(l, escopo=None):
     """Certeza da previsao de um lote: {'taxa': 0.72, 'erro_rel': 0.08, 'iguais': 12, 'nivel': 'Alta'} ou None."""
     m = _escolher(escopo)
+    if not m and prontas() and (escopo is None or escopo == prontas().get("escopo")):
+        return (prontas()["lotes"].get(str(l["ln"])) or {}).get("certeza")
     if not m or "certeza" not in m:
         return None
     c = m["certeza"]
@@ -318,7 +333,8 @@ def metricas(escopo=None):
     try:
         return json.loads(_arq(escopo or escopo_ativo(), "json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
+        p = prontas()
+        return (p or {}).get("metricas", {}).get(escopo or escopo_ativo())
 
 
 _cache = {}
@@ -340,6 +356,13 @@ def prever(lotes, escopo=None):
     if not lotes:
         return {}
     m = _escolher(escopo)
+    if not m and prontas() and (escopo is None or escopo == prontas().get("escopo")):
+        out = {}
+        for l in lotes:
+            d = prontas()["lotes"].get(str(l["ln"]))
+            if d:
+                out[int(l["ln"])] = (*d["p"], d["cego"])
+        return out
     if not m:
         return {}
     import pandas as pd

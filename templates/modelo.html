@@ -7,10 +7,12 @@
     <h1>Previsão de preço</h1>
     <p class="sub">Um modelo que aprende com os lotes já vendidos e estima por quanto cada lote vai sair, em % da FIPE. Quanto mais leilões gravados, melhor ele fica.</p>
   </div>
+{% if not online %}
   <form method="post" action="{{ url_for('modelo_treinar') }}" id="form-treino" style="display:flex;gap:8px;flex-wrap:wrap">
     <button class="claro" name="escopo" value="ambos" {% if not ok %}disabled{% endif %}>Treinar os dois</button>
     <button name="escopo" value="{{ escopo }}" {% if not ok %}disabled{% endif %}>{{ icone('modelo') }}{{ 'Treinar de novo' if met else 'Treinar' }}: {{ escopos[escopo] }}</button>
   </form>
+  {% endif %}
 </div>
 
 <section class="painel treino" id="treino" hidden aria-live="polite">
@@ -30,7 +32,7 @@
 <div class="painel" style="margin-bottom:18px">
   <div class="painel-cab"><div><h3>Qual acerta mais os preços da Vitória?</h3>
     <p>Erro médio de cada modelo medido só nos lotes da Vitória, em lotes que ele não viu no treino. Menor é melhor.</p></div>
-    {% if escopo != ativo %}<form method="post" action="{{ url_for('modelo_usar') }}"><input type="hidden" name="escopo" value="{{ escopo }}"><button class="claro">Usar este nas previsões</button></form>{% endif %}
+    {% if escopo != ativo and not online %}<form method="post" action="{{ url_for('modelo_usar') }}"><input type="hidden" name="escopo" value="{{ escopo }}"><button class="claro">Usar este nas previsões</button></form>{% endif %}
   </div>
   {% if mv and mb and mv.mae_vitoria and mb.mae_vitoria %}
   <div class="kpis" style="margin-top:6px">
@@ -45,7 +47,7 @@
 
 {% if desatualizado %}<p class="aviso">{{ icone('alerta') }}O modelo foi treinado com uma versão antiga das variáveis. Clique em "Treinar os dois" para as previsões voltarem.</p>{% endif %}
 {% if erro %}<p class="aviso">{{ icone('alerta') }}{{ erro }}</p>{% endif %}
-{% if not ok %}<p class="aviso">{{ icone('alerta') }}As bibliotecas de previsão ainda não estão instaladas. Feche e abra o <code>iniciar.bat</code>: ele instala sozinho na primeira vez.</p>{% endif %}
+{% if not ok and not online %}<p class="aviso">{{ icone('alerta') }}As bibliotecas de previsão ainda não estão instaladas. Feche e abra o <code>iniciar.bat</code>: ele instala sozinho na primeira vez.</p>{% endif %}
 
 {# ------------------ dados suficientes? ------------------ #}
 <h2>Tem dados suficientes?</h2>

@@ -5,6 +5,9 @@ from pathlib import Path
 ARQ = Path(__file__).parent / "config.json"
 
 PADRAO = {
+    # backup: no fim de cada atualizacao do robo, exporta o banco para dados/ e sobe para o GitHub
+    "backup_github": True,
+    "backup_pessoal": False,        # true = inclui compras, gastos, manutencoes e favoritos (so com repositorio PRIVADO)
     # leiloes do Brasil todo: grava (sem fotos e sem ficha completa) os lotes desses tipos guardados em outros estados
     "brasil_todo": True,
     "brasil_tipos": ["Motos"],
@@ -53,8 +56,11 @@ def salvar(alteracoes):
 
 def carregar():
     if not ARQ.exists():
-        ARQ.write_text(json.dumps(PADRAO, indent=2, ensure_ascii=False), encoding="utf-8")
-    dados = json.loads(ARQ.read_text(encoding="utf-8"))
+        try:
+            ARQ.write_text(json.dumps(PADRAO, indent=2, ensure_ascii=False), encoding="utf-8")
+        except OSError:  # site online: disco so de leitura
+            pass
+    dados = json.loads(ARQ.read_text(encoding="utf-8")) if ARQ.exists() else {}
     cfg = {**PADRAO, **dados}
     for k in ("fator_revenda", "fator_sobre_anuncio", "manutencao_padrao"):  # mantem chaves novas mesmo com config antigo
         cfg[k] = {**PADRAO[k], **dados.get(k, {})}

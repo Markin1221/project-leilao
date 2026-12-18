@@ -198,7 +198,7 @@
     {% if fotos %}
     <div class="galeria">
       {% for f in fotos %}
-      {% set src = url_for('foto', arq=f.arquivo) if f.arquivo else f.url_vga %}
+      {% set src = url_for('foto', arq=f.arquivo) if f.arquivo and not online else f.url_vga %}
       <a href="{{ f.url_hd or src }}" target="_blank" rel="noopener" data-foto="{{ loop.index0 }}" data-seq="{{ f.seq }}" data-src="{{ src }}" data-hd="{{ f.url_hd or src }}" aria-label="Abrir foto {{ loop.index }} de {{ fotos|length }}"><img src="{{ src }}" alt="Foto {{ f.seq }}" loading="lazy"></a>
       {% endfor %}
     </div>

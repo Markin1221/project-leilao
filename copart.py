@@ -672,6 +672,14 @@ def principal():
         login()
     else:
         print(__doc__)
+        return
+    if cmd in ("atualizar", "ao-vivo", "resultados"):
+        # backup leve do banco em dados/ (JSONL) e envio para o GitHub
+        try:
+            import backup
+            backup.salvar(log=log)
+        except Exception as e:
+            log(f"Backup falhou: {e}")
 
 
 if __name__ == "__main__":

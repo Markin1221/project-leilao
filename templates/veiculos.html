@@ -30,7 +30,7 @@
   {% set m = miniaturas.get(l.ln) %}
   <a class="tile" href="{{ url_for('ficha_lote', ln=l.ln) }}">
     <div class="tile-img">
-      <img src="{{ url_for('foto', arq=m) if m else l.foto }}" alt="" loading="lazy">
+      <img src="{{ url_for('foto', arq=m) if m and not online else l.foto }}" alt="" loading="lazy">
       {% if l.lote_no_leilao %}<span class="chip-lote">Lote {{ l.lote_no_leilao }}</span>{% endif %}
     </div>
     <b class="tile-nome">{{ l.descricao|nome }}</b>

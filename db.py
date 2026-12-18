@@ -1,7 +1,12 @@
+import os
 import sqlite3
 from pathlib import Path
 
-DB_PATH = Path(__file__).parent / "leilao.db"
+# ONLINE: rodando na Vercel (ou ARREMATE_ONLINE=1). La o disco e so de leitura: o banco e montado
+# em /tmp a partir do backup em dados/ (o que o robo sobe para o GitHub) e o site fica so para consulta.
+ONLINE = bool(os.environ.get("VERCEL") or os.environ.get("ARREMATE_ONLINE"))
+DB_PATH = Path("/tmp/leilao.db") if ONLINE else Path(__file__).parent / "leilao.db"
+_montado = False
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS motos (
@@ -100,6 +105,12 @@ SO_REGIAO = "COALESCE(fora_regiao, 0) = 0"
 
 
 def conectar():
+    global _montado
+    if ONLINE and not _montado:
+        _montado = True
+        if not DB_PATH.exists():
+            import backup
+            backup.restaurar(DB_PATH, log=lambda *a: None)
     con = sqlite3.connect(DB_PATH)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
