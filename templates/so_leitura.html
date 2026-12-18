@@ -3,7 +3,7 @@
 {% block titulo %}Só consulta{% endblock %}
 {% block conteudo %}
 <div class="cabeca"><div>
-  <h1>Isso só dá para fazer no PC</h1>
+  <h1>{{ titulo or 'Isso só dá para fazer no PC' }}</h1>
   <p class="sub">{{ msg or 'O site online é uma cópia para consulta dos dados que o robô salva no GitHub. Registrar compras e gastos, favoritar, desenhar nas fotos e treinar o modelo continuam no Arremate do seu PC.' }}</p>
 </div></div>
 <p><a class="botao claro" href="javascript:history.back()">Voltar</a></p>

@@ -15,12 +15,23 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True
 
 
 # ---------------- site online (Vercel): so leitura e com senha ----------------
+_banco_pronto = False
+
+
 @app.before_request
 def guarda_online():
     if not ONLINE:
         return None
     import os
     from flask import Response
+    global _banco_pronto
+    if not _banco_pronto:  # banco novo (ainda sem a migracao): cria as tabelas para o site abrir
+        try:
+            iniciar()
+            _banco_pronto = True
+        except Exception as e:
+            return render_template("so_leitura.html", titulo="O site não conseguiu abrir o banco",
+                                   msg=_explica_erro(e)), 500
     senha = os.environ.get("SITE_SENHA")
     if senha:
         a = request.authorization
@@ -33,12 +44,33 @@ def guarda_online():
     return None
 
 
+def _explica_erro(e):
+    texto = str(e)
+    if "DATABASE_URL" in texto or "endereço do Postgres" in texto:
+        return ("Falta a variável DATABASE_URL na Vercel. Em Settings → Environment Variables, crie DATABASE_URL "
+                "com a Connection string do Neon e faça o deploy de novo (Deployments → Redeploy).")
+    if "password authentication" in texto or "authentication failed" in texto:
+        return "A senha da DATABASE_URL está errada. Copie a Connection string de novo no Neon."
+    if "could not translate host" in texto or "timeout" in texto.lower():
+        return "Não consegui chegar no Neon. Confira se a DATABASE_URL está completa (com ?sslmode=require)."
+    return f"Erro: {type(e).__name__}: {texto[:400]}"
+
+
+@app.errorhandler(500)
+def erro_interno(e):
+    original = getattr(e, "original_exception", None) or e
+    return render_template("so_leitura.html", titulo="Deu erro nesta página", msg=_explica_erro(original)), 500
+
+
 @app.context_processor
 def dados_online():
     if not ONLINE:
         return {"online": False}
-    with conectar() as con:
-        ult = con.execute("SELECT MAX(atualizado_em) FROM lotes_leilao").fetchone()[0]
+    try:
+        with conectar() as con:
+            ult = con.execute("SELECT MAX(atualizado_em) FROM lotes_leilao").fetchone()[0]
+    except Exception:
+        ult = None
     return {"online": True, "online_atualizado": ult}
 
 app.jinja_env.auto_reload = True
