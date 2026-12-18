@@ -340,7 +340,10 @@ def verificar_favoritos(page):
     import central
     cfg = carregar()
     with conectar() as con:
-        favs = con.execute("SELECT * FROM favoritos").fetchall()
+        # um lote pode ser favorito de mais de uma conta: confere uma vez; a Central e do adm (conta 1)
+        favs = con.execute("""SELECT ln, MAX(ultimo_leilao) AS ultimo_leilao, MAX(avisou_venda) AS avisou_venda,
+                                     MAX(CASE WHEN usuario_id=1 THEN 1 ELSE 0 END) AS do_adm
+                              FROM favoritos GROUP BY ln""").fetchall()
     if not favs:
         return
     log(f"Conferindo {len(favs)} favorito(s)…")
@@ -379,6 +382,8 @@ def verificar_favoritos(page):
                          f"📅 {data:%d/%m} às {data:%H:%M} · leilão {det.get('yn') or '-'}\n"
                          f"📍 Guardado em {det.get('pyn') or det.get('yn') or '-'}\n"
                          f"FIPE {fipe} · lance atual {lance}")
+        if aviso and not f["do_adm"]:
+            aviso = None
         if aviso:
             try:
                 central.notificar(aviso, [[("Abrir na Copart", link)]], prioridade, cfg, payload={"lote": ln})

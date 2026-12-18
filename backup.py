@@ -34,8 +34,8 @@ TABELAS_PESSOAIS = {
     "motos": "id",
     "gastos": "id",
     "manutencoes": "id",
-    "favoritos": "ln",
-    "anotacoes": "ln, seq",
+    "favoritos": "usuario_id, ln",
+    "anotacoes": "usuario_id, ln, seq",
 }
 
 
@@ -202,8 +202,8 @@ def ler_kv(chave):
 
 
 # ---------------- importar (restaurar backup / migrar do SQLite) ----------------
-CHAVES = dict(TABELAS_LOTES, **TABELAS_PESSOAIS)
-COM_ID = ("motos", "gastos", "manutencoes")
+CHAVES = dict(TABELAS_LOTES, **TABELAS_PESSOAIS, usuarios="id")  # usuarios nunca vai para o GitHub
+COM_ID = ("motos", "gastos", "manutencoes", "usuarios")
 
 
 def _tipos(con, tab):
@@ -258,7 +258,7 @@ def importar_linhas(tab, linhas, log=print, lote=2000):
 
 def _ordem_tabelas(nomes):
     # pais antes dos filhos (gastos e manutencoes apontam para motos)
-    return sorted(nomes, key=lambda t: (t not in ("motos", "lotes_leilao"), t))
+    return sorted(nomes, key=lambda t: ({"usuarios": 0, "motos": 1, "lotes_leilao": 1}.get(t, 2), t))
 
 
 def restaurar(log=print):
@@ -297,6 +297,8 @@ def migrar(arquivo=None, log=print):
     existentes = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     for tab in _ordem_tabelas([t for t in CHAVES if t in existentes]):
         linhas = [dict(r) for r in src.execute(f"SELECT * FROM {tab}")]
+        if tab == "usuarios":  # o Postgres ja cria o adm; as contas do SQLite completam
+            linhas = [l for l in linhas if l.get("id") != 1]
         log(f"  {tab}: {importar_linhas(tab, linhas, log)} de {len(linhas)}")
     src.close()
     log("Migração concluída.")

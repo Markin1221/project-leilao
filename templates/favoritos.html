@@ -48,6 +48,7 @@
 <div class="vazio">{{ icone('estrela', 'ic grande') }}<p>Nenhum favorito ainda.</p><p class="nota">Cole um link acima, ou abra a ficha de um veículo e clique em "Favoritar".</p></div>
 {% endif %}
 
+{% if conta and conta.admin %}
 <h2>Notificações</h2>
 <div class="painel" style="max-width:820px">
   <div class="painel-cab"><div><h3>Central de Notificações</h3><p>Endereço do seu servidor e o token do bot dos favoritos.</p></div>
@@ -62,4 +63,5 @@
     </div>
   </form>
 </div>
+{% endif %}
 {% endblock %}

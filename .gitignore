@@ -11,3 +11,4 @@ debug_olx.*
 perfil_site/
 perfil_atualizar/
 .env
+.segredo

@@ -34,6 +34,14 @@
     {% endfor %}
     {% endfor %}
   </nav>
+  {% if conta %}
+  <div class="conta">
+    <span class="conta-avatar" aria-hidden="true">{{ (conta.nome or conta.usuario)[:1]|upper }}</span>
+    <span class="conta-txt"><b>{{ conta.nome or conta.usuario }}</b><small>@{{ conta.usuario }}</small></span>
+    <a href="{{ url_for('trocar_senha') }}" class="conta-link">Trocar senha</a>
+    <a href="{{ url_for('sair') }}" class="conta-link">Sair</a>
+  </div>
+  {% endif %}
 </aside>
 <div class="area">
   <header class="topo">
@@ -42,6 +50,7 @@
       <input name="q" placeholder="Buscar veículo, chassi ou código do lote" aria-label="Buscar veículo" value="{{ request.args.get('q', '') if rota == 'veiculos' else '' }}">
       <kbd>/</kbd>
     </form>
+    {% if conta %}<a class="topo-conta" href="{{ url_for('trocar_senha') }}" aria-label="Sua conta: {{ conta.nome or conta.usuario }}">{{ (conta.nome or conta.usuario)[:1]|upper }}</a>{% endif %}
     <a class="topo-acao" href="{{ url_for('sugestoes') }}">{{ icone('alvo') }}<span>Próximo leilão</span></a>
   </header>
   <main id="conteudo">

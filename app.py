@@ -1,7 +1,8 @@
+import re
 from datetime import date
 from pathlib import Path
 
-from flask import Flask, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, abort, g, jsonify, redirect, render_template, request, session, url_for
 
 import fipe
 import mercado
@@ -32,8 +33,6 @@ def guarda_online():
         except Exception as e:
             return render_template("so_leitura.html", titulo="O site não conseguiu abrir o banco",
                                    msg=_explica_erro(e)), 500
-    if _senha_site() and not session.get("ok") and request.endpoint not in ("entrar", "static"):
-        return redirect(url_for("entrar", volta=request.full_path if request.method == "GET" else "/"))
     # o que precisa do navegador (robo) ou do modelo so roda no PC
     if request.endpoint in ("modelo_treinar", "favoritos_conferir", "modelo_usar"):
         return render_template("so_leitura.html", msg="Isso usa o navegador ou o modelo, que ficam no PC. "
@@ -41,45 +40,188 @@ def guarda_online():
     return None
 
 
-def _senha_site():
-    import os
-    return (os.environ.get("SITE_SENHA") or "").strip()
-
-
+# ---------------- contas ----------------
 def _chave_sessao():
     import hashlib
     import os
-    base = os.environ.get("SECRET_KEY") or ("arremate:" + _senha_site())
-    return hashlib.sha256(base.encode("utf-8")).hexdigest()
+    from db import url_banco
+    base = os.environ.get("SECRET_KEY") or url_banco(obrigatorio=False)
+    if not base:  # PC sem Postgres: segredo guardado num arquivo local
+        arq = Path(__file__).parent / ".segredo"
+        if not arq.exists():
+            arq.write_text(os.urandom(32).hex(), encoding="utf-8")
+        base = arq.read_text(encoding="utf-8")
+    return hashlib.sha256(("arremate:" + base).encode("utf-8")).hexdigest()
 
 
 app.secret_key = _chave_sessao()
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                   SESSION_COOKIE_SECURE=ONLINE, PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 180)
 
+LIVRES = {"entrar", "cadastrar", "static"}
+
+
+def usuario_atual():
+    if "usuario" not in g:
+        g.usuario = None
+        if session.get("uid"):
+            with conectar() as con:
+                g.usuario = con.execute("SELECT id, usuario, nome, trocar_senha, admin FROM usuarios WHERE id=?",
+                                        (session["uid"],)).fetchone()
+    return g.usuario
+
+
+def uid():
+    return usuario_atual()["id"]
+
+
+_contas_prontas = False
+
+
+@app.before_request
+def exige_login():
+    global _contas_prontas
+    if not _contas_prontas:  # cria a tabela de contas e o adm, se faltar
+        iniciar()
+        _contas_prontas = True
+    if request.endpoint in LIVRES or request.endpoint is None:
+        return None
+    u = usuario_atual()
+    if not u:
+        return redirect(url_for("entrar", volta=request.full_path if request.method == "GET" else None))
+    if u["trocar_senha"] and request.endpoint not in ("trocar_senha", "sair"):
+        return redirect(url_for("trocar_senha"))
+    # so mexe no que e seu: compra, gasto e manutencao de outra conta dao 404
+    va = request.view_args or {}
+    checar = []
+    if "mid" in va:
+        checar.append(("SELECT 1 FROM motos WHERE id=? AND usuario_id=?", va["mid"]))
+    if "gid" in va:
+        checar.append(("SELECT 1 FROM gastos x JOIN motos m ON m.id=x.moto_id WHERE x.id=? AND m.usuario_id=?",
+                       va["gid"]))
+    if "id" in va and "manutenc" in (request.endpoint or ""):
+        checar.append(("SELECT 1 FROM manutencoes x JOIN motos m ON m.id=x.moto_id WHERE x.id=? AND m.usuario_id=?",
+                       va["id"]))
+    if request.method == "POST" and request.form.get("moto_id"):
+        checar.append(("SELECT 1 FROM motos WHERE id=? AND usuario_id=?", request.form.get("moto_id", type=int) or 0))
+    if request.endpoint in ("favoritos_central", "favoritos_testar") and not u["admin"]:
+        abort(403)
+    if checar:
+        with conectar() as con:
+            for sql, id_ in checar:
+                if not con.execute(sql, (id_, u["id"])).fetchone():
+                    abort(404)
+    return None
+
+
+def _volta_segura(v):
+    return v if v and v.startswith("/") and not v.startswith("//") else url_for("painel")
+
 
 @app.route("/entrar", methods=["GET", "POST"])
 def entrar():
-    """Login do site online: so a senha (SITE_SENHA). Fica lembrado por 6 meses."""
-    import hmac
-    volta = request.values.get("volta") or "/"
-    if not volta.startswith("/") or volta.startswith("//"):
-        volta = "/"
+    from werkzeug.security import check_password_hash
+    volta = request.values.get("volta")
     erro = None
     if request.method == "POST":
-        digitada = (request.form.get("senha") or "").strip()
-        if _senha_site() and hmac.compare_digest(digitada.encode("utf-8"), _senha_site().encode("utf-8")):
+        nome = (request.form.get("usuario") or "").strip().lower()
+        senha = (request.form.get("senha") or "").strip()
+        with conectar() as con:
+            u = con.execute("SELECT id, senha_hash FROM usuarios WHERE usuario=?", (nome,)).fetchone()
+        if u and check_password_hash(u["senha_hash"], senha):
+            session.clear()
             session.permanent = True
-            session["ok"] = True
-            return redirect(volta)
-        erro = "Senha errada."
-    return render_template("entrar.html", volta=volta, erro=erro)
+            session["uid"] = u["id"]
+            return redirect(_volta_segura(volta))
+        erro = "Usuário ou senha errados."
+    return render_template("entrar.html", modo="entrar", volta=volta or "", erro=erro,
+                           usuario=request.form.get("usuario", ""), resumo=_resumo_entrada())
+
+
+@app.route("/cadastrar", methods=["GET", "POST"])
+def cadastrar():
+    from datetime import datetime
+    from werkzeug.security import generate_password_hash
+    erro = None
+    f = request.form
+    if request.method == "POST":
+        nome = (f.get("usuario") or "").strip().lower()
+        senha = (f.get("senha") or "").strip()
+        if not re.fullmatch(r"[a-z0-9._-]{3,30}", nome):
+            erro = "Usuário: de 3 a 30 letras sem acento, números, ponto, traço ou _."
+        elif len(senha) < 6:
+            erro = "A senha precisa de pelo menos 6 caracteres."
+        elif senha != (f.get("senha2") or "").strip():
+            erro = "As duas senhas não são iguais."
+        else:
+            with conectar() as con:
+                if con.execute("SELECT 1 FROM usuarios WHERE usuario=?", (nome,)).fetchone():
+                    erro = "Esse usuário já existe. Escolha outro."
+                else:
+                    con.execute("""INSERT INTO usuarios (usuario, nome, senha_hash, trocar_senha, admin, criado_em)
+                                   VALUES (?,?,?,0,0,?)""", (nome, (f.get("nome") or "").strip() or nome,
+                                                           generate_password_hash(senha),
+                                                           datetime.now().isoformat(timespec="seconds")))
+                    novo = con.execute("SELECT id FROM usuarios WHERE usuario=?", (nome,)).fetchone()[0]
+            if not erro:
+                session.clear()
+                session.permanent = True
+                session["uid"] = novo
+                return redirect(url_for("painel"))
+    return render_template("entrar.html", modo="cadastrar", erro=erro, usuario=f.get("usuario", ""),
+                           nome=f.get("nome", ""), resumo=_resumo_entrada())
+
+
+@app.route("/trocar-senha", methods=["GET", "POST"])
+def trocar_senha():
+    from werkzeug.security import check_password_hash, generate_password_hash
+    u = usuario_atual()
+    erro = None
+    if request.method == "POST":
+        atual = (request.form.get("atual") or "").strip()
+        nova = (request.form.get("senha") or "").strip()
+        with conectar() as con:
+            h = con.execute("SELECT senha_hash FROM usuarios WHERE id=?", (u["id"],)).fetchone()[0]
+            if not check_password_hash(h, atual):
+                erro = "A senha atual está errada."
+            elif len(nova) < 6:
+                erro = "A senha nova precisa de pelo menos 6 caracteres."
+            elif nova != (request.form.get("senha2") or "").strip():
+                erro = "As duas senhas novas não são iguais."
+            elif nova == atual:
+                erro = "A senha nova precisa ser diferente da atual."
+            else:
+                con.execute("UPDATE usuarios SET senha_hash=?, trocar_senha=0 WHERE id=?",
+                            (generate_password_hash(nova), u["id"]))
+                return redirect(url_for("painel"))
+    return render_template("entrar.html", modo="trocar", erro=erro, obrigatorio=bool(u["trocar_senha"]),
+                           conta=u, resumo=_resumo_entrada())
 
 
 @app.route("/sair")
 def sair():
     session.clear()
     return redirect(url_for("entrar"))
+
+
+def _resumo_entrada():
+    """Numeros do lado da tela de login."""
+    try:
+        with conectar() as con:
+            r = con.execute(f"""SELECT COUNT(*) FILTER (WHERE data_leilao >= ? AND valor_final IS NULL),
+                                       COUNT(*) FILTER (WHERE vendido = 1), MIN(data_leilao) FILTER (WHERE data_leilao >= ?)
+                                FROM lotes_leilao WHERE {SO_REGIAO}""", (hoje(), hoje())).fetchone()
+        return {"abertos": r[0] or 0, "vendidos": r[1] or 0, "proximo": r[2]}
+    except Exception:
+        return None
+
+
+@app.context_processor
+def conta_no_menu():
+    try:
+        return {"conta": usuario_atual() if session.get("uid") else None}
+    except Exception:
+        return {"conta": None}
 
 
 def _explica_erro(e):
@@ -152,7 +294,7 @@ def resumo_moto(con, m):
 @app.route("/")
 def painel():
     with conectar() as con:
-        motos = [resumo_moto(con, m) for m in con.execute("SELECT * FROM motos ORDER BY data_compra DESC, id DESC")]
+        motos = [resumo_moto(con, m) for m in con.execute("SELECT * FROM motos WHERE usuario_id=? ORDER BY data_compra DESC, id DESC", (uid(),))]
     estoque = [m for m in motos if m["valor_venda"] is None]
     vendidas = [m for m in motos if m["valor_venda"] is not None]
     totais = {
@@ -231,10 +373,10 @@ def moto_registrar():
         with conectar() as con:
             cur = con.execute(
                 """INSERT INTO motos (descricao, ano, placa, lote, categoria, data_compra, valor_arremate,
-                   fipe, revenda_alvo, obs) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                   fipe, revenda_alvo, obs, usuario_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (f.get("descricao") or "Veículo sem nome", f.get("ano"), f.get("placa"), f.get("lote"),
                  f.get("categoria"), data, lance, parse_br(f.get("fipe")), parse_br(f.get("revenda")),
-                 f.get("obs")))
+                 f.get("obs"), uid()))
             mid = cur.lastrowid
             gravar_pago_leilao(con, mid, lance, total, data)
         return redirect(url_for("moto", mid=mid))
@@ -274,11 +416,11 @@ def moto_nova():
     total_pago = parse_br(f.get("total_pago"))
     with conectar() as con:
         cur = con.execute(
-            """INSERT INTO motos (descricao, ano, placa, lote, categoria, data_compra, valor_arremate, fipe, revenda_alvo, obs)
-               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            """INSERT INTO motos (descricao, ano, placa, lote, categoria, data_compra, valor_arremate, fipe, revenda_alvo,
+               obs, usuario_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
             (f.get("descricao") or "Moto sem nome", f.get("ano"), f.get("placa"), f.get("lote"),
              f.get("categoria"), f.get("data_compra") or hoje(), lance, parse_br(f.get("fipe")),
-             parse_br(f.get("revenda")), f.get("obs")),
+             parse_br(f.get("revenda")), f.get("obs"), uid()),
         )
         mid = cur.lastrowid
         if total_pago and total_pago >= lance:
@@ -342,7 +484,7 @@ def gastos():
                         (mid, f.get("data") or hoje(), f.get("tipo"), f.get("descricao"), valor))
         return redirect(url_for("gastos", v=f.get("filtro_v") or None, msg="Gasto lançado.", ult=mid))
     a = request.args
-    where, args = ["1=1"], []
+    where, args = ["m.usuario_id=?"], [uid()]
     if a.get("v"):
         where.append("g.moto_id=?"); args.append(a.get("v", type=int))
     if a.get("tipo"):
@@ -353,11 +495,11 @@ def gastos():
         where.append("g.data<=?"); args.append(a["ate"])
     with conectar() as con:
         veiculos = [resumo_moto(con, m) for m in con.execute(
-            "SELECT * FROM motos ORDER BY valor_venda IS NOT NULL, data_compra DESC")]
+            "SELECT * FROM motos WHERE usuario_id=? ORDER BY valor_venda IS NOT NULL, data_compra DESC", (uid(),))]
         linhas = con.execute(f"""SELECT g.*, m.descricao AS veiculo, m.ano FROM gastos g JOIN motos m ON m.id=g.moto_id
                                  WHERE {' AND '.join(where)} ORDER BY g.data DESC, g.id DESC""", args).fetchall()
         por_tipo = con.execute(f"""SELECT g.tipo, SUM(g.valor) total, COUNT(*) n FROM gastos g
-                                   WHERE {' AND '.join(where)} GROUP BY g.tipo ORDER BY total DESC""", args).fetchall()
+                                   JOIN motos m ON m.id=g.moto_id WHERE {' AND '.join(where)} GROUP BY g.tipo ORDER BY total DESC""", args).fetchall()
     mes = date.today().isoformat()[:7]
     tot = {"total": sum(l["valor"] for l in linhas), "n": len(linhas),
            "mes": sum(l["valor"] for l in linhas if (l["data"] or "").startswith(mes))}
@@ -382,7 +524,8 @@ def gasto_editar(gid):
             con.execute("UPDATE gastos SET moto_id=?, data=?, tipo=?, descricao=?, valor=? WHERE id=?",
                         (f.get("moto_id", type=int), f.get("data") or g["data"], f.get("tipo"), f.get("descricao"), valor, gid))
             return redirect(volta or url_for("gastos", msg="Gasto atualizado."))
-        veiculos = con.execute("SELECT id, descricao, ano, valor_venda FROM motos ORDER BY data_compra DESC").fetchall()
+        veiculos = con.execute("SELECT id, descricao, ano, valor_venda FROM motos WHERE usuario_id=? ORDER BY data_compra DESC",
+                               (uid(),)).fetchall()
     return render_template("gasto_editar.html", g=g, veiculos=veiculos, volta=volta, erro=request.args.get("erro"))
 
 
@@ -570,7 +713,7 @@ def ficha_lote(ln):
         fotos = con.execute("SELECT * FROM fotos WHERE ln=? ORDER BY seq", (ln,)).fetchall()
         lances = con.execute("SELECT ts, lance FROM lances_hist WHERE ln=? ORDER BY ts", (ln,)).fetchall()
         d, r, fora, tip = analisar_lote(con, l, carregar(), modelo.prever([l]).get(l["ln"]))
-        fav = con.execute("SELECT 1 FROM favoritos WHERE ln=?", (ln,)).fetchone() is not None
+        fav = con.execute("SELECT 1 FROM favoritos WHERE ln=? AND usuario_id=?", (ln, uid())).fetchone() is not None
     campos = []
     for k, nome in CAMPOS_FICHA:
         v = l[k]
@@ -783,7 +926,7 @@ def favoritos():
         favs = con.execute("""SELECT f.*, l.descricao, l.versao, l.valor_ref, l.lance_atual, l.data_leilao, l.foto,
                                      l.local_fisico, l.patio_leilao, l.valor_final, l.vendido, l.lote_no_leilao
                               FROM favoritos f LEFT JOIN lotes_leilao l ON l.ln = f.ln
-                              ORDER BY f.criado_em DESC""").fetchall()
+                              WHERE f.usuario_id=? ORDER BY f.criado_em DESC""", (uid(),)).fetchall()
     tok = cfg.get("central_token") or ""
     return render_template("favoritos.html", favs=favs, cfg=cfg, configurada=central.configurada(cfg),
                            token_mascara=(tok[:4] + "…" + tok[-4:]) if len(tok) > 10 else "",
@@ -807,8 +950,9 @@ def favorito_adicionar():
         except Exception as e:
             return redirect(url_for("favoritos", erro=f"Não consegui buscar o lote {ln}: {e}"))
     with conectar() as con:
-        con.execute("INSERT INTO favoritos (ln, criado_em, nota) VALUES (?,?,?) ON CONFLICT (ln) DO NOTHING",
-                    (ln, date.today().isoformat(), request.form.get("nota") or None))
+        con.execute("""INSERT INTO favoritos (usuario_id, ln, criado_em, nota) VALUES (?,?,?,?)
+                       ON CONFLICT (usuario_id, ln) DO NOTHING""",
+                    (uid(), ln, date.today().isoformat(), request.form.get("nota") or None))
     volta = request.form.get("volta")
     return redirect(volta if volta and volta.startswith("/") else url_for("favoritos", msg=f"Lote {ln} nos favoritos."))
 
@@ -816,7 +960,7 @@ def favorito_adicionar():
 @app.route("/favoritos/<int:ln>/remover", methods=["POST"])
 def favorito_remover(ln):
     with conectar() as con:
-        con.execute("DELETE FROM favoritos WHERE ln=?", (ln,))
+        con.execute("DELETE FROM favoritos WHERE ln=? AND usuario_id=?", (ln, uid()))
     volta = request.form.get("volta")
     return redirect(volta if volta and volta.startswith("/") else url_for("favoritos"))
 
@@ -864,7 +1008,7 @@ def favoritos_conferir():
 def api_anotacoes(ln):
     import json as _json
     with conectar() as con:
-        rows = con.execute("SELECT seq, dados FROM anotacoes WHERE ln=?", (ln,)).fetchall()
+        rows = con.execute("SELECT seq, dados FROM anotacoes WHERE ln=? AND usuario_id=?", (ln, uid())).fetchall()
     return jsonify({str(r["seq"]): _json.loads(r["dados"]) for r in rows})
 
 
@@ -876,11 +1020,12 @@ def api_anotacoes_salvar(ln, seq):
         return jsonify({"ok": False, "erro": "desenho inválido"}), 400
     with conectar() as con:
         if tracos:
-            con.execute("""INSERT INTO anotacoes (ln, seq, dados, atualizado_em) VALUES (?,?,?,?) ON CONFLICT (ln, seq)
+            con.execute("""INSERT INTO anotacoes (usuario_id, ln, seq, dados, atualizado_em) VALUES (?,?,?,?,?)
+                           ON CONFLICT (usuario_id, ln, seq)
                            DO UPDATE SET dados=excluded.dados, atualizado_em=excluded.atualizado_em""",
-                        (ln, seq, _json.dumps(tracos), date.today().isoformat()))
+                        (uid(), ln, seq, _json.dumps(tracos), date.today().isoformat()))
         else:
-            con.execute("DELETE FROM anotacoes WHERE ln=? AND seq=?", (ln, seq))
+            con.execute("DELETE FROM anotacoes WHERE ln=? AND seq=? AND usuario_id=?", (ln, seq, uid()))
     return jsonify({"ok": True})
 
 

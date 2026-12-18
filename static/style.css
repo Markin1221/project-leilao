@@ -458,11 +458,63 @@ main{min-width:0}.area{min-width:0}.painel{min-width:0}
 /* site online (so consulta) */
 .faixa-online{margin:0 0 16px;padding:8px 12px;border:1px solid var(--borda);border-radius:8px;background:var(--sup);color:var(--apagado);font-size:.82rem}
 
-/* tela de login do site online */
-.tela-entrar{display:grid;place-items:center;min-height:100vh;padding:20px}
-.entrar{width:100%;max-width:360px}
-.entrar form{display:grid;gap:10px;padding:24px}
-.entrar h1{margin:0}
-.entrar .sub{margin:0 0 6px}
-.entrar input{width:100%;font-size:16px}
-.entrar button{width:100%;margin-top:6px}
+/* ---------- conta no menu ---------- */
+.lateral .conta{margin-top:auto;display:grid;grid-template-columns:34px 1fr;gap:2px 10px;align-items:center;
+  padding:12px 10px;border-top:1px solid var(--borda)}
+.conta-avatar{grid-row:span 2;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;
+  background:var(--lote);color:var(--lote-txt);font-weight:800}
+.conta-txt{display:flex;flex-direction:column;min-width:0;line-height:1.25}
+.conta-txt b{font-size:.88rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.conta-txt small{color:var(--fraco);font-size:.75rem}
+.conta-link{font-size:.78rem;color:var(--apagado);text-decoration:none}
+.conta-link:hover{color:var(--texto);text-decoration:underline}
+.conta .conta-link:first-of-type{grid-column:2}
+.conta .conta-link:last-of-type{grid-column:2;margin-top:-2px}
+
+/* ---------- entrar / criar conta / trocar senha ---------- */
+.tela-entrar{display:block;padding:0;min-height:100vh;margin:0;background:
+  radial-gradient(1200px 600px at -10% -20%,#3B82F614,transparent 60%),var(--bg)}
+.entrada{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-height:100vh}
+.entrada-marca{position:relative;display:flex;flex-direction:column;justify-content:center;gap:18px;
+  padding:56px clamp(28px,6vw,88px);border-right:1px solid var(--borda);overflow:hidden;
+  background:repeating-linear-gradient(135deg,transparent 0 22px,#ffffff04 22px 23px),var(--bg-2)}
+.entrada-logo{display:flex;align-items:center;gap:10px;font-size:1.15rem}
+.entrada-logo b{font-weight:800;letter-spacing:-.01em}
+.entrada-etiqueta{display:grid;justify-items:start;width:max-content;padding:12px 18px 10px;border-radius:8px;
+  background:var(--lote);color:var(--lote-txt);transform:rotate(-3deg);box-shadow:0 18px 40px -18px #F5B83D66;
+  font-family:var(--mono)}
+.etq-topo{font-size:.72rem;font-weight:600;letter-spacing:.18em}
+.etq-num{font-size:3.4rem;font-weight:600;line-height:1;letter-spacing:-.02em}
+.etq-pe{font-family:var(--fonte);font-size:.72rem;font-weight:600;opacity:.8}
+.entrada-marca h1{margin:8px 0 0;max-width:20ch;font-size:clamp(1.6rem,2.6vw,2.3rem);line-height:1.15;letter-spacing:-.02em}
+.entrada-marca>p{margin:0;max-width:46ch;color:var(--apagado)}
+.entrada-numeros{display:flex;flex-wrap:wrap;gap:10px 28px;margin:10px 0 0;padding-top:18px;border-top:1px solid var(--borda)}
+.entrada-numeros div{display:flex;flex-direction:column}
+.entrada-numeros dt{font-size:.78rem;color:var(--fraco)}
+.entrada-numeros dd{margin:0;font-family:var(--mono);font-size:1.15rem;font-weight:600}
+.entrada-form{display:flex;flex-direction:column;justify-content:center;width:100%;max-width:420px;margin:0 auto;padding:48px 24px}
+.entrada-form h2{margin:0 0 4px;font-size:1.5rem}
+.entrada-form form{display:grid;gap:14px;margin-top:18px}
+.entrada-form label{display:grid;gap:6px;font-size:.85rem;font-weight:500;color:var(--apagado)}
+.entrada-form input{width:100%;min-height:46px;font-size:16px}
+.entrada-form button{min-height:46px;margin-top:4px;font-size:1rem}
+.entrada-form .aviso{display:flex;gap:8px;align-items:center;margin:0}
+.entrada-form .nota{margin:2px 0 0;font-size:.8rem;color:var(--fraco)}
+.entrada-abas{display:grid;grid-template-columns:1fr 1fr;padding:4px;border-radius:var(--raio);background:var(--sup);border:1px solid var(--borda)}
+.entrada-abas a{padding:9px;border-radius:var(--raio-s);text-align:center;text-decoration:none;color:var(--apagado);font-weight:600}
+.entrada-abas a[aria-current]{background:var(--sup-3);color:var(--texto)}
+.entrada-troca{justify-self:center;font-size:.85rem;color:var(--apagado)}
+@media (max-width:860px){
+  .entrada{grid-template-columns:1fr;min-height:auto}
+  .entrada-marca{padding:28px 22px 24px;gap:12px;border-right:0;border-bottom:1px solid var(--borda)}
+  .entrada-marca h1{font-size:1.35rem}
+  .entrada-marca>p,.entrada-numeros{display:none}
+  .entrada-etiqueta{position:absolute;right:18px;top:20px;transform:rotate(4deg) scale(.62);transform-origin:top right}
+  .entrada-form{padding:24px 20px 40px}
+}
+.topo-conta{display:none}
+@media (max-width:820px){
+  .lateral .conta{display:none}
+  .topo-conta{display:grid;place-items:center;flex:0 0 auto;width:36px;height:36px;border-radius:50%;
+    background:var(--lote);color:var(--lote-txt);font-weight:800;text-decoration:none}
+}

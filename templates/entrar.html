@@ -1,23 +1,73 @@
-<!doctype html>
+{% from "_macros.html" import icone %}<!doctype html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Entrar · Arremate</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<meta name="theme-color" content="#0B1120">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fira+Sans:wght@400;500;600;700;800&family=Fira+Code:wght@500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="{{ url_for('static', filename='placa.svg') }}">
+<title>{{ {'entrar': 'Entrar', 'cadastrar': 'Criar conta', 'trocar': 'Trocar senha'}[modo] }} | Arremate</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=6">
 </head>
 <body class="tela-entrar">
-<main class="entrar">
-  <form method="post" class="painel">
-    <h1>Arremate</h1>
-    <p class="sub">Digite a senha do site.</p>
-    <input type="hidden" name="volta" value="{{ volta }}">
-    <label for="senha">Senha</label>
-    <input id="senha" name="senha" type="password" autocomplete="current-password" autocapitalize="off"
-           autocorrect="off" spellcheck="false" required autofocus>
-    {% if erro %}<p class="aviso" role="alert">{{ erro }}</p>{% endif %}
-    <button>Entrar</button>
-  </form>
-</main>
+{% include "_icones.html" %}
+<div class="entrada">
+  <section class="entrada-marca" aria-label="Arremate">
+    <div class="entrada-logo"><span class="marca-bloco">{{ icone('martelo') }}</span><b>Arremate</b></div>
+    <div class="entrada-etiqueta" aria-hidden="true">
+      <span class="etq-topo">LOTE</span>
+      <span class="etq-num">{{ '%03d'|format((resumo.abertos if resumo else 0) % 1000) }}</span>
+      <span class="etq-pe">Vitória de Santo Antão · PE</span>
+    </div>
+    <h1>Compra de leilão com conta feita antes do lance.</h1>
+    <p>Lotes da Copart, previsão de preço, lance máximo e o custo de cada moto até a revenda.</p>
+    {% if resumo %}
+    <dl class="entrada-numeros">
+      <div><dt>Lotes em aberto</dt><dd>{{ resumo.abertos|int_br }}</dd></div>
+      <div><dt>Vendidos no banco</dt><dd>{{ resumo.vendidos|int_br }}</dd></div>
+      <div><dt>Próximo leilão</dt><dd>{{ resumo.proximo|data_br if resumo.proximo else '—' }}</dd></div>
+    </dl>
+    {% endif %}
+  </section>
+
+  <main class="entrada-form">
+    {% if modo == 'trocar' %}
+    <h2>{{ 'Crie sua senha' if obrigatorio else 'Trocar senha' }}</h2>
+    <p class="sub">{% if obrigatorio %}Você entrou com a senha inicial. Escolha uma senha nova para continuar.{% else %}Conta @{{ conta.usuario }}.{% endif %}</p>
+    <form method="post" novalidate>
+      <label>Senha atual<input name="atual" type="password" autocomplete="current-password" required autofocus></label>
+      <label>Senha nova<input name="senha" type="password" autocomplete="new-password" minlength="6" required></label>
+      <label>Repita a senha nova<input name="senha2" type="password" autocomplete="new-password" minlength="6" required></label>
+      {% if erro %}<p class="aviso" role="alert">{{ icone('alerta') }}{{ erro }}</p>{% endif %}
+      <button>Salvar senha</button>
+      <p class="entrada-troca">{% if not obrigatorio %}<a href="{{ url_for('painel') }}">Voltar</a> · {% endif %}<a href="{{ url_for('sair') }}">Sair da conta</a></p>
+    </form>
+    {% else %}
+    <div class="entrada-abas" role="tablist">
+      <a role="tab" href="{{ url_for('entrar') }}" {% if modo == 'entrar' %}aria-current="page"{% endif %}>Entrar</a>
+      <a role="tab" href="{{ url_for('cadastrar') }}" {% if modo == 'cadastrar' %}aria-current="page"{% endif %}>Criar conta</a>
+    </div>
+    <form method="post" novalidate>
+      {% if modo == 'entrar' %}<input type="hidden" name="volta" value="{{ volta }}">{% endif %}
+      {% if modo == 'cadastrar' %}
+      <label>Seu nome<input name="nome" value="{{ nome or '' }}" autocomplete="name" placeholder="Como aparece no menu"></label>
+      {% endif %}
+      <label>Usuário<input name="usuario" value="{{ usuario or '' }}" autocomplete="username" autocapitalize="none"
+             autocorrect="off" spellcheck="false" required {% if not usuario %}autofocus{% endif %}
+             {% if modo == 'cadastrar' %}placeholder="letras e números, sem espaço"{% endif %}></label>
+      <label>Senha<input name="senha" type="password" autocomplete="{{ 'current-password' if modo == 'entrar' else 'new-password' }}"
+             required {% if usuario %}autofocus{% endif %}></label>
+      {% if modo == 'cadastrar' %}
+      <label>Repita a senha<input name="senha2" type="password" autocomplete="new-password" required></label>
+      {% endif %}
+      {% if erro %}<p class="aviso" role="alert">{{ icone('alerta') }}{{ erro }}</p>{% endif %}
+      <button>{{ 'Entrar' if modo == 'entrar' else 'Criar conta' }}</button>
+      <p class="nota">{% if modo == 'entrar' %}Cada conta vê só as próprias compras, gastos e favoritos. Os lotes e as previsões são de todos.{% else %}Suas compras, gastos e favoritos ficam só na sua conta.{% endif %}</p>
+    </form>
+    {% endif %}
+  </main>
+</div>
 </body>
 </html>

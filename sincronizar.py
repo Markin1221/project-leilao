@@ -14,7 +14,7 @@ import sys
 import db
 from db import conectar_local, conectar_pg, url_banco
 
-PESSOAIS = ["motos", "gastos", "manutencoes", "anotacoes", "favoritos"]
+PESSOAIS = ["usuarios", "motos", "gastos", "manutencoes", "anotacoes", "favoritos"]
 LOTE = 1000
 
 
@@ -75,12 +75,13 @@ def enviar(log=print):
         if rows:
             importar_linhas(tab, _dicts(rows), log)
     # situacao dos favoritos (quem cria e apaga favorito e o site; o robo so atualiza a situacao)
-    favs = loc.execute("SELECT ln, ultimo_leilao, ultima_verificacao, situacao, avisou_venda FROM favoritos").fetchall()
+    favs = loc.execute("""SELECT ln, ultimo_leilao, ultima_verificacao, situacao, avisou_venda, usuario_id
+                          FROM favoritos""").fetchall()
     if favs:
         with conectar_pg() as pg:
             for f in favs:
                 pg.execute("""UPDATE favoritos SET ultimo_leilao=?, ultima_verificacao=?, situacao=?, avisou_venda=?
-                              WHERE ln=?""", (f[1], f[2], f[3], f[4], f[0]))
+                              WHERE ln=? AND usuario_id=?""", (f[1], f[2], f[3], f[4], f[0], f[5]))
     loc.close()
     try:
         from config import carregar
@@ -107,6 +108,8 @@ def receber(log=print):
         from backup import importar_linhas
         for tab in PESSOAIS:
             rows = loc.execute(f"SELECT * FROM {tab}").fetchall()
+            if tab == "usuarios":
+                rows = [r for r in rows if r["id"] != 1]  # o adm ja existe nos dois
             if rows:
                 importar_linhas(tab, _dicts(rows), log)
         log("Sincronização: seus dados do PC foram copiados para o site.")
