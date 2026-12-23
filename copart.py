@@ -661,12 +661,15 @@ def trava(nome):
         pid = int(arq.read_text())
         import subprocess
         saida = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True).stdout
-        if str(pid) in saida:
+        # o Windows reaproveita o numero do processo: so conta se ainda for um python
+        if str(pid) in saida and "python" in saida.lower():
             log(f"Já tem um '{nome}' rodando (PID {pid}). Feche aquela janela antes.")
             sys.exit(1)
     except (OSError, ValueError):
         pass
     arq.write_text(str(os.getpid()))
+    import atexit
+    atexit.register(lambda: arq.unlink(missing_ok=True))  # libera ao terminar, mesmo com erro
 
 
 def principal():
